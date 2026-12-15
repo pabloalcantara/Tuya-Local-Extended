@@ -37,9 +37,12 @@ class TuyaLocalSelect(TuyaLocalEntity, SelectEntity):
         super().__init__(coordinator, device_id)
         self._dp = dp
         self._attr_unique_id = f"{DOMAIN}_{device_id}_power_on_behavior"
+        self._optimistic: str | None = None
 
     @property
     def current_option(self) -> str | None:
+        if self._optimistic in self._attr_options:
+            return self._optimistic
         value = self.dp(self._dp)
         if value in self._attr_options:
             return value
@@ -47,3 +50,10 @@ class TuyaLocalSelect(TuyaLocalEntity, SelectEntity):
 
     async def async_select_option(self, option: str) -> None:
         await self.coordinator.async_set_dp(self._device_id, self._dp, option)
+        # Push the new option now so the frontend updates without a reload.
+        self._optimistic = option
+        self.async_write_ha_state()
+
+    def _handle_coordinator_update(self) -> None:
+        self._optimistic = None
+        super()._handle_coordinator_update()

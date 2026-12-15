@@ -17,7 +17,7 @@ from typing import Final
 
 DOMAIN: Final = "tuya_local_ext"
 NAME: Final = "Tuya Local Extended"
-VERSION: Final = "0.1.0"
+VERSION: Final = "0.1.4"
 
 MANUFACTURER: Final = "Tuya"
 

@@ -42,14 +42,36 @@ class TuyaLocalSwitch(TuyaLocalEntity, SwitchEntity):
         self._dp = dp
         self._attr_name = label
         self._attr_unique_id = f"{DOMAIN}_{device_id}_dp{dp}"
+        self._optimistic: dict[str, bool] = {}
+        self._optimistic_dp: str | None = None
 
     @property
     def is_on(self) -> bool | None:
+        # Prefer the value the coordinator just confirmed after a command; fall
+        # back to the last polled DP map.
+        if self._dp in self._optimistic and self._optimistic_dp == self._dp:
+            return self._optimistic[self._dp]
         value = self.dp(self._dp)
         return None if value is None else bool(value)
 
+    def _apply(self, value: bool) -> None:
+        # Reflect the change in this entity immediately and push a state write,
+        # so the frontend gets a state_changed event now instead of showing a
+        # stale value until the next poll (or a manual page reload).
+        self._optimistic = {self._dp: value}
+        self._optimistic_dp = self._dp
+        self.async_write_ha_state()
+
     async def async_turn_on(self, **kwargs) -> None:
         await self.coordinator.async_set_dp(self._device_id, self._dp, True)
+        self._apply(True)
 
     async def async_turn_off(self, **kwargs) -> None:
         await self.coordinator.async_set_dp(self._device_id, self._dp, False)
+        self._apply(False)
+
+    def _handle_coordinator_update(self) -> None:
+        # A fresh poll wins over the optimistic value.
+        self._optimistic = {}
+        self._optimistic_dp = None
+        super()._handle_coordinator_update()
