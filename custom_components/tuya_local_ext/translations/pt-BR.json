@@ -43,7 +43,11 @@
       "init": {
         "title": "Opções do Tuya Local Extended",
         "data": {
-          "poll_interval": "Intervalo de consulta (segundos)"
+          "poll_interval": "Intervalo de consulta (segundos)",
+          "meters": "Medidores de energia"
+        },
+        "data_description": {
+          "meters": "Um acumulador de energia por medidor, um por linha no formato '<nome>=<DP de potência>'. O DP de potência carrega a potência instantânea (W). Para régua com medição por tomada, liste cada tomada mais o total. Vazio = um único total a partir do DP de potência padrão."
         }
       }
     }

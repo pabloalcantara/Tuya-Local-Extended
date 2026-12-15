@@ -43,13 +43,20 @@ from .const import (
     CONF_SELECTED,
     CONF_SOCKET_DPS,
     CONF_USER_ID,
+    CONF_METERS,
+    DEFAULT_DP_MAP,
     DEFAULT_POLL_INTERVAL,
     DEFAULT_PROTOCOL,
     DEFAULT_SOCKET_DPS,
     DOMAIN,
+    KIND_POWER,
     POLL_MAX,
     POLL_MIN,
+    SCALES,
     SUPPORTED_PROTOCOLS,
+    default_meters,
+    meters_to_text,
+    text_to_meters,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -201,6 +208,9 @@ class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
                         CONF_PRODUCT_NAME: dev.get("product_name"),
                         CONF_MODEL: dev.get("model"),
                         CONF_SOCKET_DPS: _default_sockets(dev.get("category")),
+                        # Energy meters are derived locally; seed one aggregate
+                        # meter from the default power DP (editable in options).
+                        CONF_METERS: default_meters(DEFAULT_DP_MAP),
                     }
             except TuyaCloudError as err:
                 _LOGGER.debug("local key fetch failed: %s", err)
@@ -246,23 +256,39 @@ def _default_sockets(category: str | None) -> list[str]:
 
 
 class TuyaLocalOptionsFlow(OptionsFlow):
-    """Adjust the poll interval and the socket DP list."""
+    """Adjust the poll interval and the per-device energy meters."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         if user_input is not None:
+            # The meters arrive as editable text; convert back to the list
+            # structure the coordinator consumes.
+            if CONF_METERS in user_input:
+                user_input = dict(user_input)
+                user_input[CONF_METERS] = text_to_meters(user_input[CONF_METERS])
             return self.async_create_entry(title="", data=user_input)
 
         current_interval = self.config_entry.options.get(
             CONF_POLL_INTERVAL,
             self.config_entry.data.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL),
         )
+        current_meters = self.config_entry.options.get(
+            CONF_METERS,
+            self.config_entry.data.get(CONF_METERS)
+            or default_meters(DEFAULT_DP_MAP),
+        )
         schema = vol.Schema(
             {
                 vol.Optional(CONF_POLL_INTERVAL, default=current_interval): vol.All(
                     int, vol.Range(min=POLL_MIN, max=POLL_MAX)
                 ),
+                vol.Optional(
+                    CONF_METERS, default=meters_to_text(current_meters)
+                ): str,
             }
         )
-        return self.async_show_form(step_id="init", data_schema=schema)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=schema,
+        )

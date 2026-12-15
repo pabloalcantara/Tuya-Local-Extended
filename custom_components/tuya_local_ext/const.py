@@ -17,7 +17,7 @@ from typing import Final
 
 DOMAIN: Final = "tuya_local_ext"
 NAME: Final = "Tuya Local Extended"
-VERSION: Final = "0.1.4"
+VERSION: Final = "0.2.0"
 
 MANUFACTURER: Final = "Tuya"
 
@@ -85,19 +85,77 @@ SCALES: Final = {
     KIND_ENERGY: 100.0,     # 0.01 kWh -> kWh
 }
 
+# --- Energy meters -----------------------------------------------------------
+# The device does NOT publish a usable energy accumulator over LAN: a Tuya
+# power strip exposes instantaneous power only, and the "today" figure in the
+# app is computed in Tuya's CLOUD. So the integration derives energy locally by
+# time-integrating the power DP (trapezoidal Riemann sum), producing a
+# `total_increasing` kWh sensor the Energy dashboard can consume.
+#
+# A device may have SEVERAL power meters (one per socket) plus an aggregate.
+# `meters` on the device config is a list of:
+#     {"name": "<label>", "power_dp": "<dp>", "power_scale": <float>}
+# Every entry becomes one energy accumulator entity.
+CONF_METERS: Final = "meters"
+
+# Default set of power meters for a multi-socket strip: DP 23/24/25 look like
+# per-channel power and DP 19 is the aggregate, but these are DEFAULTS only —
+# a device whose DPs differ must override them in the options flow. The safest
+# universal default is a single aggregate meter on the known power DP.
+def default_meters(dp_map: dict) -> list[dict]:
+    """Return the default meter list for a device from its resolved DP map."""
+    power_dp = dp_map.get(KIND_POWER)
+    if not power_dp:
+        return []
+    return [
+        {
+            "name": "Total energy",
+            "power_dp": power_dp,
+            "power_scale": SCALES.get(KIND_POWER, 1.0),
+        }
+    ]
+
+
 # Verified default map for the "Smart Power Strip" (product jatybh8sb83pkmpt).
-# DP 20 (voltage, /10) is confirmed live (1283 -> 128.3 V). The energy/power DP
-# numbers below are DEFAULTS: a device whose idle DP values do not match its
-# cloud entities should override them in the options flow.
+# DP 20 (voltage, /10) is confirmed live (1283 -> 128.3 V); DP 18 (current
+# mA->A) and DP 19 (power 0.1W->W) also match. DP 22 is NOT a live accumulator
+# (it stays fixed), so no KIND_ENERGY default is set — energy is integrated.
 DEFAULT_DP_MAP: Final = {
     KIND_VOLTAGE: "20",
     KIND_CURRENT: "18",
     KIND_POWER: "19",
-    KIND_ENERGY: "22",
     KIND_POWER_ON_BEHAVIOR: "38",
 }
 
 # DPs exposed as switches by default for a multi-socket strip.
 DEFAULT_SOCKET_DPS: Final = ["1", "2", "3", "4", "5"]
+
+
+def meters_to_text(meters: list[dict] | None) -> str:
+    """Render a meter list as editable text (one '<name>=<dp>' per line)."""
+    if not meters:
+        return ""
+    return "\n".join(f"{m.get('name', '')}={m.get('power_dp', '')}" for m in meters)
+
+
+def text_to_meters(text: str) -> list[dict]:
+    """Parse the meters text into the config list structure."""
+    out: list[dict] = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line or "=" not in line:
+            continue
+        name, _, dp = line.partition("=")
+        name = name.strip() or f"Meter {len(out) + 1}"
+        dp = dp.strip()
+        if dp:
+            out.append(
+                {
+                    "name": name,
+                    "power_dp": dp,
+                    "power_scale": SCALES.get(KIND_POWER, 1.0),
+                }
+            )
+    return out
 
 POWER_ON_BEHAVIORS: Final = ["on", "off", "memory"]
