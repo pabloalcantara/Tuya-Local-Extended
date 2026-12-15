@@ -47,6 +47,8 @@ from .const import (
     DEFAULT_PROTOCOL,
     DEFAULT_SOCKET_DPS,
     DOMAIN,
+    POLL_MAX,
+    POLL_MIN,
     SUPPORTED_PROTOCOLS,
 )
 
@@ -259,7 +261,7 @@ class TuyaLocalOptionsFlow(OptionsFlow):
         schema = vol.Schema(
             {
                 vol.Optional(CONF_POLL_INTERVAL, default=current_interval): vol.All(
-                    int, vol.Range(min=10, max=600)
+                    int, vol.Range(min=POLL_MIN, max=POLL_MAX)
                 ),
             }
         )

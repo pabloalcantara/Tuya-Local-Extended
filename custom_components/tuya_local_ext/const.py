@@ -61,8 +61,11 @@ DEFAULT_PROTOCOL: Final = "3.5"
 LAN_PORT: Final = 6668
 SOCKET_TIMEOUT: Final = 5.0
 
-DEFAULT_POLL_INTERVAL: Final = 30  # seconds
-POLL_MIN: Final = 10
+# Poll interval. The device does not push state (the tinytuya Device has no
+# listener), so the UI is only as fresh as this interval. A persistent socket
+# reads in ~11ms, so a short interval is cheap and keeps the UI nearly live.
+DEFAULT_POLL_INTERVAL: Final = 10  # seconds
+POLL_MIN: Final = 5
 POLL_MAX: Final = 600
 
 # --- DP kinds and known maps -------------------------------------------------

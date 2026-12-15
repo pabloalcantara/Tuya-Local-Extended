@@ -25,6 +25,15 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 
+def _dp_matches(current: Any, expected: Any) -> bool:
+    """Return True if a DP value already reflects the requested write."""
+    if expected is True:
+        return current is True
+    if expected is False:
+        return current is False or current == 0
+    return str(current) == str(expected)
+
+
 class TuyaLocalError(Exception):
     """Raised when the local device cannot be reached or controlled."""
 
@@ -101,14 +110,30 @@ class TuyaLocalDevice:
             pass
 
     # -- writes --------------------------------------------------------------
-    def set_value(self, dp: str | int, value: Any) -> None:
-        """Set a single DP and confirm the device accepted it."""
+    def set_value(self, dp: str | int, value: Any) -> bool:
+        """Set a DP and return True only if the device confirms the new value.
+
+        `tinytuya.set_value()` returns the OPTIMISTIC echo of what was sent —
+        `{'dps': {'2': True}}` — even when the socket is dead and the command
+        never reached the device. Treating that as success is how the UI ends
+        up showing a state the hardware never entered. So after writing we
+        re-read on a FRESH socket and only report success if the device agrees.
+        """
         try:
             result = self._device.set_value(dp, value)
         except Exception as err:  # noqa: BLE001
             raise TuyaLocalError(f"set_value failed: {err}") from err
         if isinstance(result, dict) and result.get("Error"):
             raise TuyaLocalError(f"set_value rejected: {result['Error']}")
+
+        # Confirm against a fresh connection (never trust the write echo).
+        self._reconnect()
+        actual = self.status().get(str(dp))
+        if not _dp_matches(actual, value):
+            raise TuyaLocalError(
+                f"device did not apply dp {dp}={value!r} (reported {actual!r})"
+            )
+        return True
 
     def close(self) -> None:
         """Close the socket (called on unload)."""
