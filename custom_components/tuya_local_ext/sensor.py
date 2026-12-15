@@ -51,11 +51,17 @@ from .const import (
     KIND_POWER,
     KIND_TEMPERATURE,
     KIND_VOLTAGE,
+    VALUE_LABELS,
     default_meters,
     text_to_meters,
 )
 from .coordinator import TuyaLocalCoordinator
-from .entity import TuyaLocalEntity, resolve_meter_power_dp, sensor_dps
+from .entity import (
+    TuyaLocalEntity,
+    resolve_meter_power_dp,
+    sensor_dps,
+    state_sensors,
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -124,6 +130,11 @@ async def async_setup_entry(
                 continue
             entities.append(TuyaLocalSensor(coordinator, device_id, desc, info))
 
+        # Generic state sensors (battery, alarms, unlock counters, doorbell) —
+        # read-only DPs with no numeric unit; the value is surfaced as-is.
+        for item in state_sensors(conf):
+            entities.append(TuyaStateSensor(coordinator, device_id, item))
+
         # One locally-integrated energy accumulator per configured meter, but
         # ONLY for devices that actually measure power — a temperature sensor
         # must not get a bogus energy meter. Options win over data; a meters
@@ -154,7 +165,6 @@ def _normalize_meters(meters, dp_info: dict[str, dict[str, Any]]) -> list[dict]:
 
 class TuyaLocalSensor(TuyaLocalEntity, SensorEntity):
     """A DP-backed instantaneous sensor with a scale factor."""
-
     entity_description: TuyaSensorDescription
 
     def __init__(
@@ -181,6 +191,53 @@ class TuyaLocalSensor(TuyaLocalEntity, SensorEntity):
         except (TypeError, ValueError):
             return None
         return round(value, 3)
+
+
+class TuyaStateSensor(TuyaLocalEntity, SensorEntity):
+    """A read-only DP surfaced as a state sensor (battery, alarm, counter).
+
+    No unit/scale: the raw value is shown as-is. Known enums (battery state,
+    lock alarms) get a readable label; a `battery` kind also gets the HA
+    battery device class so it renders in the battery overview.
+    """
+
+    _attr_should_poll = False
+
+    def __init__(
+        self,
+        coordinator: TuyaLocalCoordinator,
+        device_id: str,
+        item: dict[str, Any],
+    ) -> None:
+        super().__init__(coordinator, device_id)
+        self._dp = item["dp"]
+        self._kind = item["kind"]
+        self._map = VALUE_LABELS.get(item.get("code") or "", {})
+        self._attr_name = item["name"]
+        self._attr_unique_id = f"{DOMAIN}_{device_id}_st{self._dp}"
+        self._attr_extra_state_attributes = {"tuya_code": item.get("code")}
+        if self._kind == "battery":
+            self._attr_device_class = SensorDeviceClass.ENUM
+            self._attr_options = list(self._map.keys()) or ["high", "medium", "low"]
+
+    @property
+    def native_value(self):
+        raw = self.dp(self._dp)
+        if raw is None:
+            return None
+        key = str(raw).lower()
+        if self._map:
+            return key if key in self._map else None
+        return raw
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        raw = self.dp(self._dp)
+        attrs = dict(self._attr_extra_state_attributes)
+        label = self._map.get(str(raw).lower()) if raw is not None else None
+        if label:
+            attrs["label"] = label
+        return attrs
 
 
 class TuyaEnergyAccumulator(TuyaLocalEntity, SensorEntity, RestoreEntity):

@@ -58,10 +58,11 @@
       },
       "add_device_local": {
         "title": "Local connection for {name}",
-        "description": "Enter the LAN IP of {name} ({category}). The local key is fetched from the cloud, and the protocol version is detected automatically (leave it on 'auto' unless you know better).",
+        "description": "How should {name} ({category}) be reached? 'auto' probes the LAN and falls back to the cloud if the device does not answer (good for battery/sleep devices like smart locks). 'cloud' never opens a LAN socket. For local, enter the LAN IP; the protocol version is detected automatically.",
         "data": {
-          "host": "IP address",
-          "protocol_version": "Protocol version"
+          "connection": "Connection mode",
+          "host": "IP address (local only)",
+          "protocol_version": "Protocol version (local only)"
         }
       },
       "edit_device": {
@@ -73,12 +74,14 @@
       "edit_device_conf": {
         "title": "Edit {name}",
         "data": {
+          "connection": "Connection mode",
           "host": "IP address",
           "protocol_version": "Protocol version",
           "socket_dps": "Socket DPs",
           "refresh_spec": "Re-detect entities from the cloud"
         },
         "data_description": {
+          "connection": "'cloud' reads/controls this device through the Tuya cloud (use it for battery/sleep devices that are not on the LAN).",
           "socket_dps": "DP ids exposed as switches, comma separated (e.g. 1, 2, 3, 4, 5).",
           "protocol_version": "'auto' re-probes the device and stores the version that answers.",
           "refresh_spec": "Re-reads the device's property list from the cloud and rebuilds the entities (fixes a device added before v0.4.0, e.g. a temperature sensor that was built as a power strip)."
@@ -102,7 +105,8 @@
       "no_local_key": "The cloud did not return a local key for this device.",
       "no_new_devices": "Every device in this account is already added.",
       "no_devices_configured": "No devices are configured yet — use 'Add a device' first.",
-      "cannot_detect_protocol": "The device did not answer on any supported protocol version (3.5/3.4/3.3/3.1) at that IP. Check the LAN IP and that TCP 6668 is reachable."
+      "cannot_detect_protocol": "The device did not answer on any supported protocol version (3.5/3.4/3.3/3.1) at that IP. Check the LAN IP and that TCP 6668 is reachable.",
+      "host_required": "Enter the LAN IP for a local device, or choose the cloud connection mode."
     }
   }
 }

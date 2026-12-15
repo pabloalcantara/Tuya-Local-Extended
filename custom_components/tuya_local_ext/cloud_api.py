@@ -148,6 +148,34 @@ class TuyaCloudApi:
         detail = await self.async_get_device(device_id)
         return detail.get("local_key", "")
 
+    async def async_get_status(self, device_id: str) -> dict[str, str]:
+        """Return the device's cloud status as {dp_code: value}.
+
+        Used for battery/sleep devices that are not on the LAN: the cloud holds
+        the last reported state. Note the keys are the cloud CODES, not the
+        local DP ids — the device's `dp_spec` maps code <-> dp.
+        """
+        detail = await self.async_get_device(device_id)
+        out: dict[str, Any] = {}
+        for item in detail.get("status", []) or []:
+            code = item.get("code")
+            if code is not None:
+                out[code] = item.get("value")
+        return out
+
+    async def async_send_command(self, device_id: str, code: str, value: Any) -> None:
+        """Send a command to a device THROUGH THE CLOUD.
+
+        For LAN devices we write DPs directly, but a battery/sleep device that
+        is only reachable via the cloud needs the cloud to queue the command on
+        its next wake-up. Raises TuyaCloudError on failure.
+        """
+        await self._request(
+            "POST",
+            f"/v1.0/devices/{device_id}/commands",
+            {"commands": [{"code": code, "value": value}]},
+        )
+
     async def async_get_model(self, device_id: str) -> list[dict[str, Any]]:
         """Return the device's property spec, one dict per DP.
 

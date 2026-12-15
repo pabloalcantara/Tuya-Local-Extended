@@ -1,7 +1,7 @@
 """Shared entity base and DP-spec helpers for Tuya Local Extended."""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Final
 
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -114,7 +114,10 @@ def control_switches(conf: dict[str, Any]) -> list[dict[str, Any]]:
     for entry in spec_entries(conf):
         if entry.get("type") != "bool":
             continue
-        if entry.get("access") not in ("rw", "wr"):
+        # Only READ-WRITE bools become switches: a `wr`-only bool reports no
+        # state (its value is meaningless), so it is a trigger (a Button) — see
+        # control_buttons — and must not also appear as a switch.
+        if entry.get("access") != "rw":
             continue
         code = entry.get("code") or str(entry.get("dp"))
         # A bool that is really an alarm/state flag (ro) is skipped above; here
@@ -169,6 +172,53 @@ def control_numbers(conf: dict[str, Any]) -> list[dict[str, Any]]:
             "code": entry.get("code") or str(entry["dp"]),
             "unit": entry.get("unit"),
             "scale": scale_for("number", entry.get("scale")),
+        })
+    return out
+
+
+# Read-only kinds from the spec that become generic "state" sensors (battery,
+# alarms, unlock counters, doorbell). They have no numeric unit; the value is
+# surfaced as-is (e.g. battery_state 'medium', alarm_lock 'wrong_finger').
+STATE_KINDS: Final = (
+    "battery", "alarm", "doorbell", "unlock_request", "unlock_count", "hijack",
+)
+
+
+def state_sensors(conf: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the read-only DPs to expose as generic state sensors."""
+    out: list[dict[str, Any]] = []
+    for entry in spec_entries(conf):
+        if entry.get("access") not in ("ro", None):
+            continue
+        kind = code_to_kind(entry.get("code"), entry.get("unit"))
+        if kind not in STATE_KINDS:
+            continue
+        out.append({
+            "dp": str(entry["dp"]),
+            "name": _label(entry),
+            "code": entry.get("code") or str(entry["dp"]),
+            "kind": kind,
+            "values": entry.get("values"),
+        })
+    return out
+
+
+def control_buttons(conf: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return write-only boolean DPs that act as momentary triggers.
+
+    A `wr` bool reports nothing (its last value is meaningless) and triggers an
+    action — e.g. a lock's `reply_unlock_request`. It becomes a Button.
+    """
+    out: list[dict[str, Any]] = []
+    for entry in spec_entries(conf):
+        if entry.get("type") != "bool":
+            continue
+        if entry.get("access") != "wr":
+            continue
+        out.append({
+            "dp": str(entry["dp"]),
+            "name": _label(entry),
+            "code": entry.get("code") or str(entry["dp"]),
         })
     return out
 

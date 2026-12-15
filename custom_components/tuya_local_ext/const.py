@@ -17,7 +17,7 @@ from typing import Final
 
 DOMAIN: Final = "tuya_local_ext"
 NAME: Final = "Tuya Local Extended"
-VERSION: Final = "0.4.0"
+VERSION: Final = "0.5.0"
 
 MANUFACTURER: Final = "Tuya"
 
@@ -54,6 +54,14 @@ CONF_MODEL: Final = "model"
 CONF_DP_MAP: Final = "dp_map"
 CONF_SOCKET_DPS: Final = "socket_dps"   # list of DP ids exposed as switches
 CONF_REFRESH_SPEC: Final = "refresh_spec"  # edit flow: re-fetch the cloud spec
+
+# --- Connection mode ---------------------------------------------------------
+# How a device is talked to. Most are on the LAN (local polling); battery/sleep
+# devices (smart locks) are only reachable through the Tuya cloud, which queues
+# reads and commands for them.
+CONF_CONNECTION: Final = "connection"
+CONNECTION_LOCAL: Final = "local"
+CONNECTION_CLOUD: Final = "cloud"
 
 # --- Protocol ----------------------------------------------------------------
 SUPPORTED_PROTOCOLS: Final = ["3.3", "3.4", "3.5"]
@@ -111,6 +119,19 @@ CODE_TO_KIND: Final = {
     "va_power": KIND_POWER,
     "add_ele": KIND_ENERGY,
     "forward_energy_total": KIND_ENERGY,
+    # Lock / battery/sleep devices
+    "battery_state": "battery",
+    "battery_percentage": "battery",
+    "alarm_lock": "alarm",
+    "doorbell": "doorbell",
+    "unlock_request": "unlock_request",
+    "unlock_app": "unlock_count",
+    "unlock_fingerprint": "unlock_count",
+    "unlock_password": "unlock_count",
+    "unlock_card": "unlock_count",
+    "unlock_temporary": "unlock_count",
+    "unlock_dynamic": "unlock_count",
+    "hijack": "hijack",
 }
 
 # Units that unambiguously identify a kind when the code is not recognised.
@@ -198,6 +219,33 @@ def _is_setpoint(code_lower: str) -> bool:
     return code_lower.endswith(_SETPOINT_SUFFIXES)
 
 
+# Readable labels for known enum values from the spec (battery state, lock
+# alarm codes). Keyed by cloud code; value is {raw: human label}.
+VALUE_LABELS: Final = {
+    "battery_state": {
+        "high": "High",
+        "medium": "Medium",
+        "low": "Low",
+        "poweroff": "Off",
+    },
+    "alarm_lock": {
+        "wrong_finger": "Wrong finger",
+        "wrong_password": "Wrong password",
+        "wrong_card": "Wrong card",
+        "wrong_face": "Wrong face",
+        "tongue_bad": "Tongue not detected",
+        "too_hot": "Too hot",
+        "unclosed_time": "Left open too long",
+        "tongue_not_out": "Tongue not out",
+        "pry": "Pried",
+        "key_in": "Key inserted",
+        "low_battery": "Low battery",
+        "power_off": "Power off",
+        "shock": "Shock",
+    },
+}
+
+
 # Friendly labels for known Tuya codes (the cloud `name` is localized, so we do
 # not use it). Anything not listed is title-cased from the code.
 CODE_LABELS: Final = {
@@ -220,6 +268,18 @@ CODE_LABELS: Final = {
     "temp_calibration": "Temperature calibration",
     "hum_calibration": "Humidity calibration",
     "child_lock": "Child lock",
+    "reply_unlock_request": "Unlock",
+    "unlock_request": "Unlock request",
+    "battery_state": "Battery",
+    "alarm_lock": "Lock alarm",
+    "doorbell": "Doorbell",
+    "hijack": "Hijack",
+    "unlock_app": "Unlock (app)",
+    "unlock_fingerprint": "Unlock (fingerprint)",
+    "unlock_password": "Unlock (password)",
+    "unlock_card": "Unlock (card)",
+    "unlock_temporary": "Unlock (temporary)",
+    "unlock_dynamic": "Unlock (dynamic)",
     "temp_current": "Temperature",
     "humidity_value": "Humidity",
     "cur_voltage": "Voltage",

@@ -58,10 +58,11 @@
       },
       "add_device_local": {
         "title": "Conexão local de {name}",
-        "description": "Informe o IP na rede local de {name} ({category}). A chave local é obtida da nuvem, e a versão do protocolo é detectada automaticamente (deixe em 'auto' a menos que você saiba melhor).",
+        "description": "Como o {name} ({category}) deve ser acessado? 'auto' testa a rede local e cai para a nuvem se o device não responder (bom para devices a bateria, dormentes, como maçanetas eletrônicas). 'cloud' nunca abre socket local. Para local, informe o IP; a versão do protocolo é detectada automaticamente.",
         "data": {
-          "host": "Endereço IP",
-          "protocol_version": "Versão do protocolo"
+          "host": "Endereço IP (só local)",
+          "protocol_version": "Versão do protocolo (só local)",
+          "connection": "Modo de conexão"
         }
       },
       "edit_device": {
@@ -76,12 +77,14 @@
           "host": "Endereço IP",
           "protocol_version": "Versão do protocolo",
           "socket_dps": "DPs das tomadas",
-          "refresh_spec": "Redetectar entidades pela nuvem"
+          "refresh_spec": "Redetectar entidades pela nuvem",
+          "connection": "Modo de conexão"
         },
         "data_description": {
           "socket_dps": "Ids de DP expostos como switches, separados por vírgula (ex.: 1, 2, 3, 4, 5).",
           "protocol_version": "'auto' sonda o dispositivo de novo e grava a versão que responder.",
-          "refresh_spec": "Relê a lista de propriedades do dispositivo na nuvem e remonta as entidades (corrige um device adicionado antes da v0.4.0, ex.: um sensor de temperatura que foi criado como régua de energia)."
+          "refresh_spec": "Relê a lista de propriedades do dispositivo na nuvem e remonta as entidades (corrige um device adicionado antes da v0.4.0, ex.: um sensor de temperatura que foi criado como régua de energia).",
+          "connection": "'cloud' lê/controla este device pela nuvem Tuya (use para devices a bateria/dormentes que não ficam na rede local)."
         }
       },
       "settings": {
@@ -102,7 +105,8 @@
       "no_local_key": "A nuvem não retornou a chave local deste dispositivo.",
       "no_new_devices": "Todos os dispositivos desta conta já foram adicionados.",
       "no_devices_configured": "Ainda não há dispositivos configurados — use 'Adicionar um dispositivo' primeiro.",
-      "cannot_detect_protocol": "O dispositivo não respondeu em nenhuma versão de protocolo suportada (3.5/3.4/3.3/3.1) nesse IP. Verifique o IP na rede local e se a porta TCP 6668 está acessível."
+      "cannot_detect_protocol": "O dispositivo não respondeu em nenhuma versão de protocolo suportada (3.5/3.4/3.3/3.1) nesse IP. Verifique o IP na rede local e se a porta TCP 6668 está acessível.",
+      "host_required": "Informe o IP local para um device local, ou escolha o modo nuvem."
     }
   }
 }

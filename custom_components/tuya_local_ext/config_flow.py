@@ -38,6 +38,7 @@ from .const import (
     CONF_CLIENT_ID,
     CONF_CLIENT_SECRET,
     CONF_CATEGORY,
+    CONF_CONNECTION,
     CONF_DEVICE_NAME,
     CONF_DEVICE_ID,
     CONF_DEVICES,
@@ -54,6 +55,8 @@ from .const import (
     CONF_SOCKET_DPS,
     CONF_USER_ID,
     CONF_METERS,
+    CONNECTION_CLOUD,
+    CONNECTION_LOCAL,
     DEFAULT_DP_MAP,
     DEFAULT_POLL_INTERVAL,
     DEFAULT_PROTOCOL,
@@ -217,6 +220,7 @@ class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
                     spec = await self._fetch_spec(api, dev_id)
                     devices[dev_id] = {
                         CONF_DEVICE_NAME: dev.get("name", dev_id),
+                        CONF_CONNECTION: CONNECTION_LOCAL,
                         CONF_HOST: host,
                         CONF_LOCAL_KEY: local_key,
                         CONF_PROTOCOL: choice,
@@ -466,12 +470,14 @@ class TuyaLocalOptionsFlow(OptionsFlow):
     async def async_step_add_device_local(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """LAN IP + protocol for the device being added.
+        """Connection mode + (for local) LAN IP and protocol for the device.
 
-        The protocol version is DETECTED against the live device (the ladder in
-        `local_device.detect_protocol`) — it is a product-specific property, not
-        something the user can know. "auto" (the default) probes 3.5/3.4/3.3/3.1
-        and stores whichever answers; an explicit choice overrides the probe.
+        Connection mode:
+          * auto (default): probe the LAN; if the device does not answer
+            (battery/sleep devices like smart locks report 905 Device Unreachable)
+            fall back to CLOUD, which queues reads and commands.
+          * local: LAN only (IP + auto-detected protocol).
+          * cloud: never open a socket — read/command through the Tuya cloud.
         """
         errors: dict[str, str] = {}
         dev_id = self._pending_id
@@ -479,39 +485,63 @@ class TuyaLocalOptionsFlow(OptionsFlow):
 
         if user_input is not None:
             api = self._cloud_api()
+            mode = user_input.get(CONF_CONNECTION, "auto")
+            host = (user_input.get(CONF_HOST) or "").strip()
+            spec: list[dict] = []
             try:
                 await api.async_get_token()
                 local_key = await api.async_get_local_key(dev_id)
+                spec = await self._fetch_spec(api, dev_id)
             except TuyaCloudError as err:
-                _LOGGER.debug("local key fetch failed: %s", err)
+                _LOGGER.debug("cloud fetch failed: %s", err)
                 errors["base"] = "cannot_connect"
             else:
+                if mode == "cloud":
+                    return self._store_new_device(
+                        dev_id, dev, "", local_key, DEFAULT_PROTOCOL, spec,
+                        connection=CONNECTION_CLOUD,
+                    )
                 if not local_key:
                     errors["base"] = "no_local_key"
+                elif not host:
+                    errors["base"] = "host_required"
                 else:
-                    host = user_input[CONF_HOST]
-                    spec = await self._fetch_spec(api, dev_id)
                     choice = user_input.get(CONF_PROTOCOL, AUTO_PROTOCOL)
                     if choice == AUTO_PROTOCOL:
                         detected, _dps = await self.hass.async_add_executor_job(
                             detect_protocol, dev_id, host, local_key
                         )
                         if detected is None:
+                            if mode == "auto":
+                                # Not reachable on the LAN -> cloud (sleep device).
+                                _LOGGER.info(
+                                    "%s not reachable locally; adding in CLOUD mode",
+                                    dev_id,
+                                )
+                                return self._store_new_device(
+                                    dev_id, dev, "", local_key, DEFAULT_PROTOCOL,
+                                    spec, connection=CONNECTION_CLOUD,
+                                )
                             errors["base"] = "cannot_detect_protocol"
                         else:
                             return self._store_new_device(
-                                dev_id, dev, host, local_key, detected, spec
+                                dev_id, dev, host, local_key, detected, spec,
+                                connection=CONNECTION_LOCAL,
                             )
                     else:
                         return self._store_new_device(
-                            dev_id, dev, host, local_key, choice, spec
+                            dev_id, dev, host, local_key, choice, spec,
+                            connection=CONNECTION_LOCAL,
                         )
 
         return self.async_show_form(
             step_id="add_device_local",
             data_schema=vol.Schema(
                 {
-                    vol.Required(CONF_HOST): str,
+                    vol.Optional(
+                        CONF_CONNECTION, default="auto"
+                    ): vol.In(["auto", CONNECTION_LOCAL, CONNECTION_CLOUD]),
+                    vol.Optional(CONF_HOST, default=""): str,
                     vol.Optional(CONF_PROTOCOL, default=AUTO_PROTOCOL): vol.In(
                         [AUTO_PROTOCOL, *SUPPORTED_PROTOCOLS]
                     ),
@@ -535,11 +565,13 @@ class TuyaLocalOptionsFlow(OptionsFlow):
     def _store_new_device(
         self, dev_id: str, dev: dict[str, Any], host: str, local_key: str,
         protocol: str, spec: list[dict] | None = None,
+        connection: str = CONNECTION_LOCAL,
     ) -> FlowResult:
         """Append a newly configured device to the entry and persist it."""
         devices = self._devices
         devices[dev_id] = {
             CONF_DEVICE_NAME: dev.get("name", dev_id),
+            CONF_CONNECTION: connection,
             CONF_HOST: host,
             CONF_LOCAL_KEY: local_key,
             CONF_PROTOCOL: protocol,
@@ -595,24 +627,30 @@ class TuyaLocalOptionsFlow(OptionsFlow):
         conf = self._devices.get(dev_id or "", {})
 
         if user_input is not None:
-            host = user_input[CONF_HOST]
-            protocol = user_input.get(CONF_PROTOCOL, AUTO_PROTOCOL)
-            if protocol == AUTO_PROTOCOL:
-                detected, _dps = await self.hass.async_add_executor_job(
-                    detect_protocol, dev_id, host, conf.get(CONF_LOCAL_KEY, "")
-                )
-                if detected is None:
-                    return self.async_show_form(
-                        step_id="edit_device_conf",
-                        data_schema=self._edit_schema(conf, host),
-                        errors={"base": "cannot_detect_protocol"},
-                        description_placeholders={
-                            "name": conf.get(CONF_DEVICE_NAME, dev_id or "")
-                        },
+            mode = user_input.get(CONF_CONNECTION, conf.get(CONF_CONNECTION, CONNECTION_LOCAL))
+            host = user_input.get(CONF_HOST, "")
+            protocol = conf.get(CONF_PROTOCOL, DEFAULT_PROTOCOL)
+            # The protocol probe only makes sense for a local device.
+            if mode == CONNECTION_LOCAL:
+                if user_input.get(CONF_PROTOCOL, AUTO_PROTOCOL) == AUTO_PROTOCOL:
+                    detected, _dps = await self.hass.async_add_executor_job(
+                        detect_protocol, dev_id, host, conf.get(CONF_LOCAL_KEY, "")
                     )
-                protocol = detected
+                    if detected is None:
+                        return self.async_show_form(
+                            step_id="edit_device_conf",
+                            data_schema=self._edit_schema(conf, host),
+                            errors={"base": "cannot_detect_protocol"},
+                            description_placeholders={
+                                "name": conf.get(CONF_DEVICE_NAME, dev_id or "")
+                            },
+                        )
+                    protocol = detected
+                else:
+                    protocol = user_input.get(CONF_PROTOCOL, protocol)
             new_conf = {
                 **conf,
+                CONF_CONNECTION: mode,
                 CONF_HOST: host,
                 CONF_PROTOCOL: protocol,
                 CONF_SOCKET_DPS: _parse_dps(user_input.get(CONF_SOCKET_DPS)),
@@ -644,7 +682,11 @@ class TuyaLocalOptionsFlow(OptionsFlow):
         """Build the edit form; `host` overrides the stored IP after a failed probe."""
         return vol.Schema(
             {
-                vol.Required(CONF_HOST, default=host or conf.get(CONF_HOST, "")): str,
+                vol.Optional(
+                    CONF_CONNECTION,
+                    default=conf.get(CONF_CONNECTION, CONNECTION_LOCAL),
+                ): vol.In([CONNECTION_LOCAL, CONNECTION_CLOUD]),
+                vol.Optional(CONF_HOST, default=host or conf.get(CONF_HOST, "")): str,
                 vol.Optional(
                     CONF_PROTOCOL,
                     default=conf.get(CONF_PROTOCOL, DEFAULT_PROTOCOL),
