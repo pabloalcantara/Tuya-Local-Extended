@@ -62,7 +62,8 @@
         "data": {
           "host": "Endereço IP (só local)",
           "protocol_version": "Versão do protocolo (só local)",
-          "connection": "Modo de conexão"
+          "connection": "Modo de conexão",
+          "poll_interval": "Intervalo de consulta (segundos)"
         }
       },
       "edit_device": {
@@ -78,23 +79,26 @@
           "protocol_version": "Versão do protocolo",
           "socket_dps": "DPs das tomadas",
           "refresh_spec": "Redetectar entidades pela nuvem",
-          "connection": "Modo de conexão"
+          "connection": "Modo de conexão",
+          "poll_interval": "Intervalo de consulta (segundos)"
         },
         "data_description": {
           "socket_dps": "Ids de DP expostos como switches, separados por vírgula (ex.: 1, 2, 3, 4, 5).",
           "protocol_version": "'auto' sonda o dispositivo de novo e grava a versão que responder.",
           "refresh_spec": "Relê a lista de propriedades do dispositivo na nuvem e remonta as entidades (corrige um device adicionado antes da v0.4.0, ex.: um sensor de temperatura que foi criado como régua de energia).",
-          "connection": "'cloud' lê/controla este device pela nuvem Tuya (use para devices a bateria/dormentes que não ficam na rede local)."
+          "connection": "'cloud' lê/controla este device pela nuvem Tuya (use para devices a bateria/dormentes que não ficam na rede local).",
+          "poll_interval": "Com que frequência este dispositivo é lido, em segundos. Cada dispositivo tem seu próprio ritmo."
         }
       },
       "settings": {
-        "title": "Intervalo de consulta e medidores",
+        "title": "Intervalo padrão e medidores de energia",
         "data": {
-          "poll_interval": "Intervalo de consulta (segundos)",
+          "poll_interval": "Intervalo de consulta padrão (segundos)",
           "meters": "Medidores de energia"
         },
         "data_description": {
-          "meters": "Um acumulador de energia por medidor, um por linha no formato '<nome>=<DP de potência>'. O DP de potência carrega a potência instantânea (W). Para régua com medição por tomada, liste cada tomada mais o total. Vazio = um único total a partir do DP de potência padrão."
+          "meters": "Um acumulador de energia por medidor, um por linha no formato '<nome>=<DP de potência>'. O DP de potência carrega a potência instantânea (W). Para régua com medição por tomada, liste cada tomada mais o total. Vazio = um único total a partir do DP de potência padrão.",
+          "poll_interval": "Usado pelos dispositivos que não definem o próprio intervalo (cada device pode sobrescrever em 'Editar um dispositivo')."
         }
       }
     },

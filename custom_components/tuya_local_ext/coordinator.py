@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import timedelta
 from typing import Any
 
@@ -42,6 +43,7 @@ from .const import (
     DEFAULT_POLL_INTERVAL,
     DEFAULT_PROTOCOL,
     DOMAIN,
+    POLL_MIN,
 )
 from .local_device import TuyaLocalDevice, TuyaLocalError
 
@@ -60,6 +62,7 @@ class TuyaDeviceState:
         local_key: str = "",
         protocol: str = DEFAULT_PROTOCOL,
         model: str | None = None,
+        poll_interval: int = DEFAULT_POLL_INTERVAL,
     ) -> None:
         self.device_id = device_id
         self.name = name
@@ -67,6 +70,11 @@ class TuyaDeviceState:
         self.host = host
         self.local_key = local_key
         self.model = model
+        # Per-device poll interval (seconds). The coordinator ticks at the
+        # smallest of these and only actually reads a device when its own
+        # interval has elapsed.
+        self.poll_interval = max(POLL_MIN, int(poll_interval or DEFAULT_POLL_INTERVAL))
+        self.last_poll: float = 0.0
         # Local client only when needed; a cloud device never opens a socket.
         self.client = (
             TuyaLocalDevice(device_id, host, local_key, protocol)
@@ -82,21 +90,22 @@ class TuyaDeviceState:
 
 
 class TuyaLocalCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
-    """Poll every device in the entry on one interval."""
+    """Poll every device in the entry, each at its OWN interval.
+
+    Home Assistant's DataUpdateCoordinator has a single `update_interval`, so
+    the coordinator ticks at the SHORTEST per-device interval and each device is
+    only read once its own interval has elapsed. That keeps one coordinator (and
+    the entity/device model unchanged) while giving every device its own cadence
+    — e.g. a power strip at 10 s and a cloud smart lock at 120 s.
+    """
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.entry = entry
         self.devices: dict[str, TuyaDeviceState] = {}
         self._cloud: TuyaCloudApi | None = None
 
-        interval = entry.options.get(
+        default_interval = entry.options.get(
             CONF_POLL_INTERVAL, entry.data.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL)
-        )
-        super().__init__(
-            hass,
-            _LOGGER,
-            name=f"{DOMAIN} ({entry.title})",
-            update_interval=timedelta(seconds=interval),
         )
 
         for device_id, conf in (entry.data.get(CONF_DEVICES) or {}).items():
@@ -108,7 +117,21 @@ class TuyaLocalCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 local_key=conf.get(CONF_LOCAL_KEY, ""),
                 protocol=conf.get(CONF_PROTOCOL, DEFAULT_PROTOCOL),
                 model=conf.get(CONF_MODEL) or conf.get(CONF_PRODUCT_NAME),
+                # Per-device interval, falling back to the entry-level one.
+                poll_interval=conf.get(CONF_POLL_INTERVAL, default_interval),
             )
+
+        # Tick at the smallest device interval so no device is polled late.
+        tick = min(
+            (s.poll_interval for s in self.devices.values()),
+            default=int(default_interval),
+        )
+        super().__init__(
+            hass,
+            _LOGGER,
+            name=f"{DOMAIN} ({entry.title})",
+            update_interval=timedelta(seconds=max(POLL_MIN, tick)),
+        )
 
     # -- cloud client --------------------------------------------------------
     def _cloud_api(self) -> TuyaCloudApi:
@@ -148,9 +171,17 @@ class TuyaLocalCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         return out
 
     async def _async_update_data(self) -> dict[str, dict[str, Any]]:
-        """Fetch the DP map of every device."""
+        """Fetch the DP map of every device whose interval has elapsed."""
         result: dict[str, dict[str, Any]] = {}
+        now = time.monotonic()
+
         for device_id, state in self.devices.items():
+            # Per-device cadence: skip devices not yet due. Their last known
+            # state is kept so their entities do not blink to `unknown`.
+            if state.last_poll and (now - state.last_poll) < state.poll_interval:
+                result[device_id] = state.dps
+                continue
+
             if state.connection == CONNECTION_CLOUD:
                 try:
                     dps = await self._cloud_status_dps(device_id)
@@ -161,6 +192,7 @@ class TuyaLocalCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                     continue
                 state.dps = dps
                 state.online = True
+                state.last_poll = now
                 result[device_id] = dps
                 continue
 
@@ -168,6 +200,7 @@ class TuyaLocalCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 dps = await self.hass.async_add_executor_job(state.client.status)
             except TuyaLocalError as err:
                 state.online = False
+                state.last_poll = now
                 _LOGGER.error("Device %s (%s) unreachable: %s", device_id, state.host, err)
                 # One offline device must not fail the whole coordinator; its
                 # entities go `unavailable` via the `online` flag.
@@ -175,11 +208,17 @@ class TuyaLocalCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 continue
             state.dps = dps
             state.online = True
+            state.last_poll = now
             result[device_id] = dps
 
-        if self.devices and not any(self.devices[d].online for d in self.devices):
+        if (
+            self.devices
+            and all(not self.devices[d].online for d in self.devices)
+            and all(self.devices[d].last_poll for d in self.devices)
+        ):
             raise UpdateFailed("all devices unreachable")
         return result
+
     async def async_set_dp(self, device_id: str, dp: str, value: Any) -> None:
         """Write a DP (local) or send a cloud command, then publish state."""
         state = self.devices[device_id]

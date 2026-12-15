@@ -487,6 +487,7 @@ class TuyaLocalOptionsFlow(OptionsFlow):
             api = self._cloud_api()
             mode = user_input.get(CONF_CONNECTION, "auto")
             host = (user_input.get(CONF_HOST) or "").strip()
+            interval = user_input.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL)
             spec: list[dict] = []
             try:
                 await api.async_get_token()
@@ -499,7 +500,7 @@ class TuyaLocalOptionsFlow(OptionsFlow):
                 if mode == "cloud":
                     return self._store_new_device(
                         dev_id, dev, "", local_key, DEFAULT_PROTOCOL, spec,
-                        connection=CONNECTION_CLOUD,
+                        connection=CONNECTION_CLOUD, poll_interval=interval,
                     )
                 if not local_key:
                     errors["base"] = "no_local_key"
@@ -521,17 +522,18 @@ class TuyaLocalOptionsFlow(OptionsFlow):
                                 return self._store_new_device(
                                     dev_id, dev, "", local_key, DEFAULT_PROTOCOL,
                                     spec, connection=CONNECTION_CLOUD,
+                                    poll_interval=interval,
                                 )
                             errors["base"] = "cannot_detect_protocol"
                         else:
                             return self._store_new_device(
                                 dev_id, dev, host, local_key, detected, spec,
-                                connection=CONNECTION_LOCAL,
+                                connection=CONNECTION_LOCAL, poll_interval=interval,
                             )
                     else:
                         return self._store_new_device(
                             dev_id, dev, host, local_key, choice, spec,
-                            connection=CONNECTION_LOCAL,
+                            connection=CONNECTION_LOCAL, poll_interval=interval,
                         )
 
         return self.async_show_form(
@@ -545,6 +547,9 @@ class TuyaLocalOptionsFlow(OptionsFlow):
                     vol.Optional(CONF_PROTOCOL, default=AUTO_PROTOCOL): vol.In(
                         [AUTO_PROTOCOL, *SUPPORTED_PROTOCOLS]
                     ),
+                    vol.Optional(
+                        CONF_POLL_INTERVAL, default=DEFAULT_POLL_INTERVAL
+                    ): vol.All(int, vol.Range(min=POLL_MIN, max=POLL_MAX)),
                 }
             ),
             errors=errors,
@@ -566,6 +571,7 @@ class TuyaLocalOptionsFlow(OptionsFlow):
         self, dev_id: str, dev: dict[str, Any], host: str, local_key: str,
         protocol: str, spec: list[dict] | None = None,
         connection: str = CONNECTION_LOCAL,
+        poll_interval: int = DEFAULT_POLL_INTERVAL,
     ) -> FlowResult:
         """Append a newly configured device to the entry and persist it."""
         devices = self._devices
@@ -575,6 +581,7 @@ class TuyaLocalOptionsFlow(OptionsFlow):
             CONF_HOST: host,
             CONF_LOCAL_KEY: local_key,
             CONF_PROTOCOL: protocol,
+            CONF_POLL_INTERVAL: poll_interval,
             CONF_CATEGORY: dev.get("category"),
             CONF_PRODUCT_NAME: dev.get("product_name"),
             CONF_MODEL: dev.get("model"),
@@ -653,6 +660,9 @@ class TuyaLocalOptionsFlow(OptionsFlow):
                 CONF_CONNECTION: mode,
                 CONF_HOST: host,
                 CONF_PROTOCOL: protocol,
+                CONF_POLL_INTERVAL: user_input.get(
+                    CONF_POLL_INTERVAL, conf.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL)
+                ),
                 CONF_SOCKET_DPS: _parse_dps(user_input.get(CONF_SOCKET_DPS)),
             }
             if user_input.get(CONF_REFRESH_SPEC):
@@ -699,6 +709,10 @@ class TuyaLocalOptionsFlow(OptionsFlow):
                         str(d) for d in conf.get(CONF_SOCKET_DPS, DEFAULT_SOCKET_DPS)
                     ),
                 ): str,
+                vol.Optional(
+                    CONF_POLL_INTERVAL,
+                    default=conf.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL),
+                ): vol.All(int, vol.Range(min=POLL_MIN, max=POLL_MAX)),
                 vol.Optional(CONF_REFRESH_SPEC, default=True): bool,
             }
         )

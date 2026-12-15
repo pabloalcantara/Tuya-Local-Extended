@@ -62,7 +62,8 @@
         "data": {
           "connection": "Connection mode",
           "host": "IP address (local only)",
-          "protocol_version": "Protocol version (local only)"
+          "protocol_version": "Protocol version (local only)",
+          "poll_interval": "Poll interval (seconds)"
         }
       },
       "edit_device": {
@@ -78,22 +79,25 @@
           "host": "IP address",
           "protocol_version": "Protocol version",
           "socket_dps": "Socket DPs",
+          "poll_interval": "Poll interval (seconds)",
           "refresh_spec": "Re-detect entities from the cloud"
         },
         "data_description": {
           "connection": "'cloud' reads/controls this device through the Tuya cloud (use it for battery/sleep devices that are not on the LAN).",
           "socket_dps": "DP ids exposed as switches, comma separated (e.g. 1, 2, 3, 4, 5).",
           "protocol_version": "'auto' re-probes the device and stores the version that answers.",
+          "poll_interval": "How often this device is read, in seconds. Each device has its own cadence.",
           "refresh_spec": "Re-reads the device's property list from the cloud and rebuilds the entities (fixes a device added before v0.4.0, e.g. a temperature sensor that was built as a power strip)."
         }
       },
       "settings": {
-        "title": "Poll interval and energy meters",
+        "title": "Default poll interval and energy meters",
         "data": {
-          "poll_interval": "Poll interval (seconds)",
+          "poll_interval": "Default poll interval (seconds)",
           "meters": "Energy meters"
         },
         "data_description": {
+          "poll_interval": "Used for devices that do not set their own poll interval (each device can override it in 'Edit a device').",
           "meters": "One energy accumulator per meter, one per line as '<name>=<power DP>'. The power DP carries instantaneous power (W). For a strip with per-socket power, list each socket plus the aggregate. Empty = a single total from the default power DP."
         }
       }
