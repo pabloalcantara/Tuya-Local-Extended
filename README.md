@@ -22,9 +22,13 @@ provides a guided UI to configure devices.
   ones** to control locally.
 - **Automatic local key retrieval** — the per-device `local_key` is fetched from
   the cloud during setup; you do not have to hunt for it.
+- **Protocol auto-detection** — the protocol version is a property of the
+  product (a multi-socket strip is 3.5, a single plug can be 3.4). The
+  integration **probes the live device** at setup/add time and stores whichever
+  version answers, instead of assuming one.
 - **Local polling** — after setup, all reads and writes go over your LAN
   (TCP 6668). No cloud dependency at runtime.
-- **Protocol 3.5+** — supports `3.3`, `3.4` and `3.5`.
+- **Protocol 3.3–3.5** — auto-detected per device.
 - **Multi-socket power strips** — exposes each socket relay as its own switch,
   plus voltage / current / power / energy sensors and the power-on-behavior
   select.

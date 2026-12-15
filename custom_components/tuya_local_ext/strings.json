@@ -20,7 +20,7 @@
       },
       "local": {
         "title": "Local connection",
-        "description": "Enter the LAN IP of each selected device ({count} device(s)). The local key is fetched automatically from the cloud.",
+        "description": "Enter the LAN IP of each selected device ({count} device(s)). The local key is fetched automatically from the cloud, and the protocol version is detected automatically.",
         "data": {
           "host": "IP address"
         }
@@ -32,7 +32,8 @@
       "cannot_connect": "Could not reach the Tuya cloud.",
       "no_devices_selected": "Select at least one device.",
       "no_local_key": "The cloud did not return a local key for one of the devices.",
-      "no_devices_found": "No devices were found in this account."
+      "no_devices_found": "No devices were found in this account.",
+      "cannot_detect_protocol": "The device did not answer on any supported protocol version (3.5/3.4/3.3/3.1) at that IP. Check the LAN IP and that TCP 6668 is reachable."
     },
     "abort": {
       "already_configured": "This account is already configured."
@@ -57,7 +58,7 @@
       },
       "add_device_local": {
         "title": "Local connection for {name}",
-        "description": "Enter the LAN IP of {name} ({category}). The local key is fetched from the cloud.",
+        "description": "Enter the LAN IP of {name} ({category}). The local key is fetched from the cloud, and the protocol version is detected automatically (leave it on 'auto' unless you know better).",
         "data": {
           "host": "IP address",
           "protocol_version": "Protocol version"
@@ -77,7 +78,8 @@
           "socket_dps": "Socket DPs"
         },
         "data_description": {
-          "socket_dps": "DP ids exposed as switches, comma separated (e.g. 1, 2, 3, 4, 5)."
+          "socket_dps": "DP ids exposed as switches, comma separated (e.g. 1, 2, 3, 4, 5).",
+          "protocol_version": "'auto' re-probes the device and stores the version that answers."
         }
       },
       "settings": {
@@ -97,7 +99,8 @@
       "cannot_connect": "Could not reach the Tuya cloud.",
       "no_local_key": "The cloud did not return a local key for this device.",
       "no_new_devices": "Every device in this account is already added.",
-      "no_devices_configured": "No devices are configured yet — use 'Add a device' first."
+      "no_devices_configured": "No devices are configured yet — use 'Add a device' first.",
+      "cannot_detect_protocol": "The device did not answer on any supported protocol version (3.5/3.4/3.3/3.1) at that IP. Check the LAN IP and that TCP 6668 is reachable."
     }
   }
 }

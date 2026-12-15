@@ -1,12 +1,15 @@
-"""Local communication with Tuya devices over the LAN (protocol 3.5+).
+"""Local communication with Tuya devices over the LAN (protocol 3.3–3.5).
 
-This module wraps `tinytuya` — the only library in this project that speaks
-Tuya LAN protocol **3.5**, which is what the power-strip class of devices
-requires. All calls are blocking socket I/O and MUST be run in an executor
-thread (`hass.async_add_executor_job`), never on the event loop.
+This module wraps `tinytuya` — the library that speaks the Tuya LAN protocol.
+Different products answer on DIFFERENT versions: a multi-socket "Smart Power
+Strip" answers only on **3.5** while a "Smart plug 1G+" answers on **3.4**, and
+the wrong version yields a misleading error (`904 Unexpected Payload` on
+3.1–3.3, `914 Check device key or version` on 3.4/3.5) that reads like a dead
+key but is not. So the version is never assumed — `detect_protocol()` PROVES it
+by walking the ladder against the live device at configuration time.
 
-Verified live: with protocol 3.5 and the device `local_key`, `status()` returns
-a `{"dps": {...}}` map and `set_value(dp, value)` flips the relay.
+All calls are blocking socket I/O and MUST be run in an executor thread
+(`hass.async_add_executor_job`), never on the event loop.
 """
 
 from __future__ import annotations
@@ -37,6 +40,58 @@ def _dp_matches(current: Any, expected: Any) -> bool:
 
 class TuyaLocalError(Exception):
     """Raised when the local device cannot be reached or controlled."""
+
+
+# Protocol versions to try, newest first (most devices are 3.3/3.4/3.5).
+PROTOCOL_LADDER: tuple[str, ...] = ("3.5", "3.4", "3.3", "3.1")
+
+
+def detect_protocol(
+    device_id: str,
+    host: str,
+    local_key: str,
+    ladder: tuple[str, ...] = PROTOCOL_LADDER,
+) -> tuple[str | None, dict[str, Any]]:
+    """Return (protocol_version, dps) by PROVING the version against the device.
+
+    Walks the ladder and returns the first version whose `status()` yields a
+    `{"dps": ...}` map, together with that DP map. Returns `(None, {})` if no
+    version works.
+
+    The error distinguishes DOA cases: `904` on a version means the key
+    authenticated but the payload shape was wrong (wrong version), `914` means
+    the device answered but rejected the key/version, and a timeout/exception
+    means it is not reachable at all.
+    """
+    last_err: str | None = None
+    for ver in ladder:
+        try:
+            dev = tinytuya.Device(
+                device_id, host, local_key, version=float(ver), port=LAN_PORT
+            )
+            dev.set_socketTimeout(SOCKET_TIMEOUT)
+            dev.set_socketPersistent(False)
+            result = dev.status()
+        except Exception as err:  # noqa: BLE001
+            last_err = f"{ver}: {type(err).__name__}: {err}"
+            continue
+        finally:
+            try:
+                dev.close()
+            except Exception:  # noqa: BLE001
+                pass
+        if isinstance(result, dict) and "dps" in result:
+            return ver, dict(result["dps"])
+        if isinstance(result, dict):
+            last_err = (
+                f"{ver}: {result.get('Error') or result.get('Err') or result}"
+            )
+        else:
+            last_err = f"{ver}: {result!r}"
+    _LOGGER.debug(
+        "protocol detection failed for %s (%s): %s", device_id, host, last_err
+    )
+    return None, {}
 
 
 class TuyaLocalDevice:

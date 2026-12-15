@@ -31,7 +31,9 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .cloud_api import TuyaAuthError, TuyaCloudApi, TuyaCloudError
+from .local_device import detect_protocol
 from .const import (
+    AUTO_PROTOCOL,
     CLOUD_REGIONS,
     CONF_CLIENT_ID,
     CONF_CLIENT_SECRET,
@@ -189,8 +191,8 @@ class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
         for dev_id in self._selected:
             schema_fields[vol.Required(f"host_{dev_id}")] = str
             schema_fields[
-                vol.Optional(f"protocol_{dev_id}", default=DEFAULT_PROTOCOL)
-            ] = vol.In(SUPPORTED_PROTOCOLS)
+                vol.Optional(f"protocol_{dev_id}", default=AUTO_PROTOCOL)
+            ] = vol.In([AUTO_PROTOCOL, *SUPPORTED_PROTOCOLS])
 
         if user_input is not None and not errors:
             devices: dict[str, Any] = {}
@@ -201,13 +203,20 @@ class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
                     if not local_key:
                         errors["base"] = "no_local_key"
                         break
+                    host = user_input[f"host_{dev_id}"]
+                    choice = user_input.get(f"protocol_{dev_id}", AUTO_PROTOCOL)
+                    if choice == AUTO_PROTOCOL:
+                        choice, _dps = await self.hass.async_add_executor_job(
+                            detect_protocol, dev_id, host, local_key
+                        )
+                        if choice is None:
+                            errors["base"] = "cannot_detect_protocol"
+                            break
                     devices[dev_id] = {
                         CONF_DEVICE_NAME: dev.get("name", dev_id),
-                        CONF_HOST: user_input[f"host_{dev_id}"],
+                        CONF_HOST: host,
                         CONF_LOCAL_KEY: local_key,
-                        CONF_PROTOCOL: user_input.get(
-                            f"protocol_{dev_id}", DEFAULT_PROTOCOL
-                        ),
+                        CONF_PROTOCOL: choice,
                         CONF_CATEGORY: dev.get("category"),
                         CONF_PRODUCT_NAME: dev.get("product_name"),
                         CONF_MODEL: dev.get("model"),
@@ -453,7 +462,13 @@ class TuyaLocalOptionsFlow(OptionsFlow):
     async def async_step_add_device_local(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """LAN IP + protocol for the device being added."""
+        """LAN IP + protocol for the device being added.
+
+        The protocol version is DETECTED against the live device (the ladder in
+        `local_device.detect_protocol`) — it is a product-specific property, not
+        something the user can know. "auto" (the default) probes 3.5/3.4/3.3/3.1
+        and stores whichever answers; an explicit choice overrides the probe.
+        """
         errors: dict[str, str] = {}
         dev_id = self._pending_id
         dev = self._cloud_devices.get(dev_id or "", {})
@@ -470,30 +485,27 @@ class TuyaLocalOptionsFlow(OptionsFlow):
                 if not local_key:
                     errors["base"] = "no_local_key"
                 else:
-                    devices = self._devices
-                    devices[dev_id] = {
-                        CONF_DEVICE_NAME: dev.get("name", dev_id),
-                        CONF_HOST: user_input[CONF_HOST],
-                        CONF_LOCAL_KEY: local_key,
-                        CONF_PROTOCOL: user_input.get(
-                            CONF_PROTOCOL, DEFAULT_PROTOCOL
-                        ),
-                        CONF_CATEGORY: dev.get("category"),
-                        CONF_PRODUCT_NAME: dev.get("product_name"),
-                        CONF_MODEL: dev.get("model"),
-                        CONF_SOCKET_DPS: _default_sockets(dev.get("category")),
-                        CONF_METERS: default_meters(DEFAULT_DP_MAP),
-                    }
-                    return self._save(data={**self._data, CONF_DEVICES: devices})
+                    host = user_input[CONF_HOST]
+                    choice = user_input.get(CONF_PROTOCOL, AUTO_PROTOCOL)
+                    if choice == AUTO_PROTOCOL:
+                        detected, _dps = await self.hass.async_add_executor_job(
+                            detect_protocol, dev_id, host, local_key
+                        )
+                        if detected is None:
+                            errors["base"] = "cannot_detect_protocol"
+                        else:
+                            return self._store_new_device(dev_id, dev, host, local_key, detected)
+                    else:
+                        return self._store_new_device(dev_id, dev, host, local_key, choice)
 
         return self.async_show_form(
             step_id="add_device_local",
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_HOST): str,
-                    vol.Optional(
-                        CONF_PROTOCOL, default=DEFAULT_PROTOCOL
-                    ): vol.In(SUPPORTED_PROTOCOLS),
+                    vol.Optional(CONF_PROTOCOL, default=AUTO_PROTOCOL): vol.In(
+                        [AUTO_PROTOCOL, *SUPPORTED_PROTOCOLS]
+                    ),
                 }
             ),
             errors=errors,
@@ -502,6 +514,25 @@ class TuyaLocalOptionsFlow(OptionsFlow):
                 "category": dev.get("category", "?"),
             },
         )
+
+    def _store_new_device(
+        self, dev_id: str, dev: dict[str, Any], host: str, local_key: str,
+        protocol: str,
+    ) -> FlowResult:
+        """Append a newly configured device to the entry and persist it."""
+        devices = self._devices
+        devices[dev_id] = {
+            CONF_DEVICE_NAME: dev.get("name", dev_id),
+            CONF_HOST: host,
+            CONF_LOCAL_KEY: local_key,
+            CONF_PROTOCOL: protocol,
+            CONF_CATEGORY: dev.get("category"),
+            CONF_PRODUCT_NAME: dev.get("product_name"),
+            CONF_MODEL: dev.get("model"),
+            CONF_SOCKET_DPS: _default_sockets(dev.get("category")),
+            CONF_METERS: default_meters(DEFAULT_DP_MAP),
+        }
+        return self._save(data={**self._data, CONF_DEVICES: devices})
 
     # -- edit device ---------------------------------------------------------
     async def async_step_edit_device(
@@ -532,29 +563,59 @@ class TuyaLocalOptionsFlow(OptionsFlow):
     async def async_step_edit_device_conf(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Change LAN IP, protocol and the socket DPs of a device."""
+        """Change LAN IP, protocol and the socket DPs of a device.
+
+        The protocol can be set to 'auto' to RE-PROBE the device (useful when a
+        device was configured with the wrong version and its entities are all
+        unavailable).
+        """
         dev_id = self._edit_id
         conf = self._devices.get(dev_id or "", {})
 
         if user_input is not None:
+            host = user_input[CONF_HOST]
+            protocol = user_input.get(CONF_PROTOCOL, AUTO_PROTOCOL)
+            if protocol == AUTO_PROTOCOL:
+                detected, _dps = await self.hass.async_add_executor_job(
+                    detect_protocol, dev_id, host, conf.get(CONF_LOCAL_KEY, "")
+                )
+                if detected is None:
+                    return self.async_show_form(
+                        step_id="edit_device_conf",
+                        data_schema=self._edit_schema(conf, host),
+                        errors={"base": "cannot_detect_protocol"},
+                        description_placeholders={
+                            "name": conf.get(CONF_DEVICE_NAME, dev_id or "")
+                        },
+                    )
+                protocol = detected
             devices = self._devices
             devices[dev_id] = {
                 **conf,
-                CONF_HOST: user_input[CONF_HOST],
-                CONF_PROTOCOL: user_input.get(CONF_PROTOCOL, DEFAULT_PROTOCOL),
+                CONF_HOST: host,
+                CONF_PROTOCOL: protocol,
                 CONF_SOCKET_DPS: _parse_dps(user_input.get(CONF_SOCKET_DPS)),
             }
             return self._save(data={**self._data, CONF_DEVICES: devices})
 
-        schema = vol.Schema(
+        return self.async_show_form(
+            step_id="edit_device_conf",
+            data_schema=self._edit_schema(conf),
+            description_placeholders={
+                "name": conf.get(CONF_DEVICE_NAME, dev_id or "")
+            },
+        )
+
+    @staticmethod
+    def _edit_schema(conf: dict[str, Any], host: str | None = None) -> vol.Schema:
+        """Build the edit form; `host` overrides the stored IP after a failed probe."""
+        return vol.Schema(
             {
-                vol.Required(
-                    CONF_HOST, default=conf.get(CONF_HOST, "")
-                ): str,
+                vol.Required(CONF_HOST, default=host or conf.get(CONF_HOST, "")): str,
                 vol.Optional(
                     CONF_PROTOCOL,
                     default=conf.get(CONF_PROTOCOL, DEFAULT_PROTOCOL),
-                ): vol.In(SUPPORTED_PROTOCOLS),
+                ): vol.In([AUTO_PROTOCOL, *SUPPORTED_PROTOCOLS]),
                 # The socket DPs are rendered as a comma/space-separated string
                 # (a list field is not usable in a text schema); parsed back.
                 vol.Optional(
@@ -564,11 +625,4 @@ class TuyaLocalOptionsFlow(OptionsFlow):
                     ),
                 ): str,
             }
-        )
-        return self.async_show_form(
-            step_id="edit_device_conf",
-            data_schema=schema,
-            description_placeholders={
-                "name": conf.get(CONF_DEVICE_NAME, dev_id or "")
-            },
         )

@@ -17,7 +17,7 @@ from typing import Final
 
 DOMAIN: Final = "tuya_local_ext"
 NAME: Final = "Tuya Local Extended"
-VERSION: Final = "0.3.0"
+VERSION: Final = "0.3.1"
 
 MANUFACTURER: Final = "Tuya"
 
@@ -57,6 +57,10 @@ CONF_SOCKET_DPS: Final = "socket_dps"   # list of DP ids exposed as switches
 # --- Protocol ----------------------------------------------------------------
 SUPPORTED_PROTOCOLS: Final = ["3.3", "3.4", "3.5"]
 DEFAULT_PROTOCOL: Final = "3.5"
+# Sentinel used by the config flow: probe the device and store the version that
+# actually answers. The protocol is a PROPERTY OF THE PRODUCT (a "Smart Power
+# Strip" is 3.5, a "Smart plug 1G+" is 3.4), so it must never be assumed.
+AUTO_PROTOCOL: Final = "auto"
 
 LAN_PORT: Final = 6668
 SOCKET_TIMEOUT: Final = 5.0

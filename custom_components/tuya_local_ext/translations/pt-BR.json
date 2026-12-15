@@ -20,7 +20,7 @@
       },
       "local": {
         "title": "Conexão local",
-        "description": "Informe o IP na rede local de cada dispositivo selecionado ({count} dispositivo(s)). A chave local é obtida automaticamente da nuvem.",
+        "description": "Informe o IP na rede local de cada dispositivo selecionado ({count} dispositivo(s)). A chave local é obtida automaticamente da nuvem, e a versão do protocolo é detectada automaticamente.",
         "data": {
           "host": "Endereço IP"
         }
@@ -32,7 +32,8 @@
       "cannot_connect": "Não foi possível alcançar a nuvem Tuya.",
       "no_devices_selected": "Selecione ao menos um dispositivo.",
       "no_local_key": "A nuvem não retornou a chave local de um dos dispositivos.",
-      "no_devices_found": "Nenhum dispositivo encontrado nesta conta."
+      "no_devices_found": "Nenhum dispositivo encontrado nesta conta.",
+      "cannot_detect_protocol": "O dispositivo não respondeu em nenhuma versão de protocolo suportada (3.5/3.4/3.3/3.1) nesse IP. Verifique o IP na rede local e se a porta TCP 6668 está acessível."
     },
     "abort": {
       "already_configured": "Esta conta já está configurada."
@@ -57,7 +58,7 @@
       },
       "add_device_local": {
         "title": "Conexão local de {name}",
-        "description": "Informe o IP na rede local de {name} ({category}). A chave local é obtida da nuvem.",
+        "description": "Informe o IP na rede local de {name} ({category}). A chave local é obtida da nuvem, e a versão do protocolo é detectada automaticamente (deixe em 'auto' a menos que você saiba melhor).",
         "data": {
           "host": "Endereço IP",
           "protocol_version": "Versão do protocolo"
@@ -77,7 +78,8 @@
           "socket_dps": "DPs das tomadas"
         },
         "data_description": {
-          "socket_dps": "Ids de DP expostos como switches, separados por vírgula (ex.: 1, 2, 3, 4, 5)."
+          "socket_dps": "Ids de DP expostos como switches, separados por vírgula (ex.: 1, 2, 3, 4, 5).",
+          "protocol_version": "'auto' sonda o dispositivo de novo e grava a versão que responder."
         }
       },
       "settings": {
@@ -97,7 +99,8 @@
       "cannot_connect": "Não foi possível alcançar a nuvem Tuya.",
       "no_local_key": "A nuvem não retornou a chave local deste dispositivo.",
       "no_new_devices": "Todos os dispositivos desta conta já foram adicionados.",
-      "no_devices_configured": "Ainda não há dispositivos configurados — use 'Adicionar um dispositivo' primeiro."
+      "no_devices_configured": "Ainda não há dispositivos configurados — use 'Adicionar um dispositivo' primeiro.",
+      "cannot_detect_protocol": "O dispositivo não respondeu em nenhuma versão de protocolo suportada (3.5/3.4/3.3/3.1) nesse IP. Verifique o IP na rede local e se a porta TCP 6668 está acessível."
     }
   }
 }
