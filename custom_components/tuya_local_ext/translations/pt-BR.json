@@ -41,7 +41,47 @@
   "options": {
     "step": {
       "init": {
-        "title": "Opções do Tuya Local Extended",
+        "title": "Tuya Local Extended",
+        "menu_options": {
+          "add_device": "Adicionar um dispositivo",
+          "edit_device": "Editar um dispositivo",
+          "settings": "Intervalo de consulta e medidores"
+        }
+      },
+      "add_device": {
+        "title": "Adicionar um dispositivo",
+        "description": "Escolha um dos {count} dispositivo(s) da sua conta que ainda não foram adicionados. O próximo passo pede o IP na rede local.",
+        "data": {
+          "device_id": "Dispositivo"
+        }
+      },
+      "add_device_local": {
+        "title": "Conexão local de {name}",
+        "description": "Informe o IP na rede local de {name} ({category}). A chave local é obtida da nuvem.",
+        "data": {
+          "host": "Endereço IP",
+          "protocol_version": "Versão do protocolo"
+        }
+      },
+      "edit_device": {
+        "title": "Editar um dispositivo",
+        "data": {
+          "device_id": "Dispositivo"
+        }
+      },
+      "edit_device_conf": {
+        "title": "Editar {name}",
+        "data": {
+          "host": "Endereço IP",
+          "protocol_version": "Versão do protocolo",
+          "socket_dps": "DPs das tomadas"
+        },
+        "data_description": {
+          "socket_dps": "Ids de DP expostos como switches, separados por vírgula (ex.: 1, 2, 3, 4, 5)."
+        }
+      },
+      "settings": {
+        "title": "Intervalo de consulta e medidores",
         "data": {
           "poll_interval": "Intervalo de consulta (segundos)",
           "meters": "Medidores de energia"
@@ -50,6 +90,14 @@
           "meters": "Um acumulador de energia por medidor, um por linha no formato '<nome>=<DP de potência>'. O DP de potência carrega a potência instantânea (W). Para régua com medição por tomada, liste cada tomada mais o total. Vazio = um único total a partir do DP de potência padrão."
         }
       }
+    },
+    "error": {
+      "invalid_auth": "Credenciais inválidas (a nuvem rejeitou a assinatura).",
+      "cross_region": "Este IP não é permitido para a região selecionada. Verifique a região do data center.",
+      "cannot_connect": "Não foi possível alcançar a nuvem Tuya.",
+      "no_local_key": "A nuvem não retornou a chave local deste dispositivo.",
+      "no_new_devices": "Todos os dispositivos desta conta já foram adicionados.",
+      "no_devices_configured": "Ainda não há dispositivos configurados — use 'Adicionar um dispositivo' primeiro."
     }
   }
 }

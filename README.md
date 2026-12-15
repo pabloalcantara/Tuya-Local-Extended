@@ -28,6 +28,9 @@ provides a guided UI to configure devices.
 - **Multi-socket power strips** — exposes each socket relay as its own switch,
   plus voltage / current / power / energy sensors and the power-on-behavior
   select.
+- **Add devices any time** — after setup, use **Configure** on the integration
+  to add another device from your account (one at a time), edit a device's LAN
+  IP / protocol / socket DPs, or change the poll interval and energy meters.
 
 ## Installation (HACS)
 
@@ -55,6 +58,20 @@ Smart Life / Tuya app account, and copy the credentials.
 4. For each selected device, enter its **LAN IP** (give it a static/reserved
    lease). The local key is fetched automatically.
 5. Done. Entities are created and polling starts.
+
+### Adding more devices later
+
+You do **not** need to remove and re-add the integration to grow your setup:
+
+1. **Settings → Devices & Services → Tuya Local Extended → Configure.**
+2. Pick **Add a device** — the integration re-lists your account's devices and
+   shows only the ones not added yet. Choose one, then enter its LAN IP.
+3. Repeat for as many devices as you want. **Edit a device** changes an existing
+   device's LAN IP, protocol version or socket DPs; **Poll interval and energy
+   meters** changes the global poll interval and the energy meter mapping.
+
+The cloud credentials entered at setup are reused, so you are not asked for them
+again.
 
 ### Finding a device's LAN IP
 

@@ -41,7 +41,47 @@
   "options": {
     "step": {
       "init": {
-        "title": "Tuya Local Extended options",
+        "title": "Tuya Local Extended",
+        "menu_options": {
+          "add_device": "Add a device",
+          "edit_device": "Edit a device",
+          "settings": "Poll interval and energy meters"
+        }
+      },
+      "add_device": {
+        "title": "Add a device",
+        "description": "Pick one of the {count} device(s) in your account that are not added yet. The next step asks for its LAN IP.",
+        "data": {
+          "device_id": "Device"
+        }
+      },
+      "add_device_local": {
+        "title": "Local connection for {name}",
+        "description": "Enter the LAN IP of {name} ({category}). The local key is fetched from the cloud.",
+        "data": {
+          "host": "IP address",
+          "protocol_version": "Protocol version"
+        }
+      },
+      "edit_device": {
+        "title": "Edit a device",
+        "data": {
+          "device_id": "Device"
+        }
+      },
+      "edit_device_conf": {
+        "title": "Edit {name}",
+        "data": {
+          "host": "IP address",
+          "protocol_version": "Protocol version",
+          "socket_dps": "Socket DPs"
+        },
+        "data_description": {
+          "socket_dps": "DP ids exposed as switches, comma separated (e.g. 1, 2, 3, 4, 5)."
+        }
+      },
+      "settings": {
+        "title": "Poll interval and energy meters",
         "data": {
           "poll_interval": "Poll interval (seconds)",
           "meters": "Energy meters"
@@ -50,6 +90,14 @@
           "meters": "One energy accumulator per meter, one per line as '<name>=<power DP>'. The power DP carries instantaneous power (W). For a strip with per-socket power, list each socket plus the aggregate. Empty = a single total from the default power DP."
         }
       }
+    },
+    "error": {
+      "invalid_auth": "Invalid credentials (the cloud rejected the signature).",
+      "cross_region": "This IP is not allowed for the selected region. Check the data center region.",
+      "cannot_connect": "Could not reach the Tuya cloud.",
+      "no_local_key": "The cloud did not return a local key for this device.",
+      "no_new_devices": "Every device in this account is already added.",
+      "no_devices_configured": "No devices are configured yet — use 'Add a device' first."
     }
   }
 }

@@ -6,9 +6,14 @@ Flow:
   3. local     -> per-device LAN IP + protocol
   4. finish    -> entry created; local keys were fetched from the cloud
 
-The local_key is fetched from the cloud at step 3 and stored in the entry. The
-client_secret is stored too (the cloud is re-queried on reconfigure); Home
-Assistant does not encrypt config entries, as documented in the README.
+After setup, devices are added/edited through the OPTIONS flow, which offers a
+menu (add device / edit device / settings). "Add device" re-queries the cloud
+with the credentials already stored in the entry and lets you pick ONE device
+at a time, so the account can grow without recreating the integration.
+
+The local_key is fetched from the cloud and stored in the entry, as is the
+client_secret (the cloud is re-queried on add/reconfigure); Home Assistant does
+not encrypt config entries, as documented in the README.
 
 DP mapping (which DP is a socket, which is voltage, ...) uses verified defaults
 and can be overridden per device through the options flow.
@@ -32,6 +37,7 @@ from .const import (
     CONF_CLIENT_SECRET,
     CONF_CATEGORY,
     CONF_DEVICE_NAME,
+    CONF_DEVICE_ID,
     CONF_DEVICES,
     CONF_HOST,
     CONF_LOCAL_KEY,
@@ -49,10 +55,8 @@ from .const import (
     DEFAULT_PROTOCOL,
     DEFAULT_SOCKET_DPS,
     DOMAIN,
-    KIND_POWER,
     POLL_MAX,
     POLL_MIN,
-    SCALES,
     SUPPORTED_PROTOCOLS,
     default_meters,
     meters_to_text,
@@ -255,40 +259,316 @@ def _default_sockets(category: str | None) -> list[str]:
     return ["1"]
 
 
+def _parse_dps(value: Any, fallback: list[str] | None = None) -> list[str]:
+    """Parse a comma/space separated list of DP ids into a list of strings.
+
+    The edit form renders the socket DPs as a plain string ("1, 2, 3"); here it
+    is turned back into the list the coordinator consumes.  An empty/blank input
+    falls back to the provided default so a device never ends up with no socket.
+    """
+    if isinstance(value, (list, tuple)):
+        dps = [str(v).strip() for v in value if str(v).strip()]
+    else:
+        raw = str(value or "").replace(",", " ")
+        dps = [tok for tok in raw.split() if tok]
+    return dps or list(fallback if fallback is not None else ["1"])
+
+
 class TuyaLocalOptionsFlow(OptionsFlow):
-    """Adjust the poll interval and the per-device energy meters."""
+    """Menu: add a device, edit a device, or change settings.
 
-    async def async_step_init(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        if user_input is not None:
-            # The meters arrive as editable text; convert back to the list
-            # structure the coordinator consumes.
-            if CONF_METERS in user_input:
-                user_input = dict(user_input)
-                user_input[CONF_METERS] = text_to_meters(user_input[CONF_METERS])
-            return self.async_create_entry(title="", data=user_input)
+    The entry is a single "hub" holding a `devices` dict.  Everything a user
+    needs after the initial setup lives here.  Steps:
 
-        current_interval = self.config_entry.options.get(
+      init            -> menu
+      add_device      -> pick one cloud device not yet added
+      add_device_local-> LAN IP + protocol for that device (key from cloud)
+      edit_device     -> pick a configured device
+      edit_device_conf-> LAN IP + protocol + socket DPs for that device
+      settings        -> poll interval + energy meters (applies once, on submit)
+    """
+
+    def __init__(self) -> None:
+        self._cloud_devices: dict[str, dict[str, Any]] = {}
+        self._pending_id: str | None = None
+        self._edit_id: str | None = None
+
+    # -- helpers -------------------------------------------------------------
+    @property
+    def _data(self) -> dict[str, Any]:
+        return dict(self.config_entry.data)
+
+    @property
+    def _devices(self) -> dict[str, Any]:
+        return dict(self.config_entry.data.get(CONF_DEVICES) or {})
+
+    @property
+    def _options(self) -> dict[str, Any]:
+        return dict(self.config_entry.options)
+
+    @property
+    def _interval(self) -> int:
+        return self.config_entry.options.get(
             CONF_POLL_INTERVAL,
             self.config_entry.data.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL),
         )
-        current_meters = self.config_entry.options.get(
-            CONF_METERS,
-            self.config_entry.data.get(CONF_METERS)
-            or default_meters(DEFAULT_DP_MAP),
+
+    @property
+    def _meters(self) -> Any:
+        return self._options.get(CONF_METERS) or self.config_entry.data.get(
+            CONF_METERS
+        ) or default_meters(DEFAULT_DP_MAP)
+
+    def _cloud_api(self) -> TuyaCloudApi:
+        """Build a cloud client from the credentials already stored."""
+        return TuyaCloudApi(
+            async_get_clientsession(self.hass),
+            self._data.get(CONF_REGION, "us"),
+            self._data.get(CONF_CLIENT_ID, ""),
+            self._data.get(CONF_CLIENT_SECRET, ""),
+            self._data.get(CONF_USER_ID, ""),
         )
+
+    def _save(self, *, options: dict[str, Any] | None = None,
+              data: dict[str, Any] | None = None) -> FlowResult:
+        """Persist changes.
+
+        The legacy options flow only replaces the OPTIONS dict; devices live in
+        the entry DATA, so when devices change we must update the entry too.
+        HA 2024.4+ exposes `self.async_update_and_abort` for that; the data +
+        options are merged in a single, atomic write and the entry is then
+        reloaded by the existing update listener.
+        """
+        new_options = self._options if options is None else options
+        if data is not None:
+            new_data = data
+            updater = getattr(self, "async_update_and_abort", None)
+            if updater is not None:
+                return updater(
+                    self.config_entry,
+                    title=self.config_entry.title,
+                    data=new_data,
+                    options=new_options,
+                )
+            # Fallback for older HA: options cannot carry `devices`, so write
+            # the entry data directly and reload it.  `hass.config_entries`
+            # persists the change and the update listener triggers the reload.
+            self.hass.config_entries.async_update_entry(
+                self.config_entry, data=new_data, options=new_options
+            )
+            self.hass.async_create_task(
+                self.hass.config_entries.async_reload(self.config_entry.entry_id)
+            )
+            return self.async_create_entry(title="", data=new_options)
+        return self.async_create_entry(title="", data=new_options)
+
+    # -- init / menu ---------------------------------------------------------
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=["add_device", "edit_device", "settings"],
+        )
+
+    # -- settings (poll interval + meters) -----------------------------------
+    async def async_step_settings(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        if user_input is not None:
+            options = self._options
+            options[CONF_POLL_INTERVAL] = user_input[CONF_POLL_INTERVAL]
+            if CONF_METERS in user_input:
+                options[CONF_METERS] = text_to_meters(user_input[CONF_METERS])
+            return self._save(options=options)
+
         schema = vol.Schema(
             {
-                vol.Optional(CONF_POLL_INTERVAL, default=current_interval): vol.All(
+                vol.Optional(CONF_POLL_INTERVAL, default=self._interval): vol.All(
                     int, vol.Range(min=POLL_MIN, max=POLL_MAX)
                 ),
                 vol.Optional(
-                    CONF_METERS, default=meters_to_text(current_meters)
+                    CONF_METERS, default=meters_to_text(self._meters)
+                ): str,
+            }
+        )
+        return self.async_show_form(step_id="settings", data_schema=schema)
+
+    # -- add device ----------------------------------------------------------
+    async def async_step_add_device(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """List the account's cloud devices that are not added yet."""
+        errors: dict[str, str] = {}
+
+        if not self._cloud_devices:
+            try:
+                api = self._cloud_api()
+                await api.async_get_token()
+                devices = await api.async_get_user_devices()
+            except TuyaAuthError as err:
+                _LOGGER.debug("Cloud auth rejected: %s", err)
+                errors["base"] = "invalid_auth"
+            except TuyaCloudError as err:
+                _LOGGER.debug("Cloud error: %s", err)
+                errors["base"] = "cross_region" if err.code == 2007 else "cannot_connect"
+            else:
+                self._cloud_devices = {d["id"]: d for d in devices if d.get("id")}
+
+        if not errors:
+            added = set(self._devices)
+            available = {
+                dev_id: dev
+                for dev_id, dev in self._cloud_devices.items()
+                if dev_id not in added
+            }
+            if not available:
+                # Nothing new to add — show it as a form error, not a crash.
+                errors["base"] = "no_new_devices"
+
+        if user_input is not None and not errors:
+            self._pending_id = user_input[CONF_DEVICE_ID]
+            return await self.async_step_add_device_local()
+
+        if errors:
+            return self.async_show_form(
+                step_id="add_device",
+                data_schema=vol.Schema({}),
+                errors=errors,
+            )
+
+        choices = {
+            dev_id: f"{dev.get('name', dev_id)} ({dev.get('category', '?')})"
+            for dev_id, dev in available.items()
+        }
+        return self.async_show_form(
+            step_id="add_device",
+            data_schema=vol.Schema(
+                {vol.Required(CONF_DEVICE_ID): vol.In(choices)}
+            ),
+            errors=errors,
+            description_placeholders={"count": str(len(choices))},
+        )
+
+    async def async_step_add_device_local(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """LAN IP + protocol for the device being added."""
+        errors: dict[str, str] = {}
+        dev_id = self._pending_id
+        dev = self._cloud_devices.get(dev_id or "", {})
+
+        if user_input is not None:
+            api = self._cloud_api()
+            try:
+                await api.async_get_token()
+                local_key = await api.async_get_local_key(dev_id)
+            except TuyaCloudError as err:
+                _LOGGER.debug("local key fetch failed: %s", err)
+                errors["base"] = "cannot_connect"
+            else:
+                if not local_key:
+                    errors["base"] = "no_local_key"
+                else:
+                    devices = self._devices
+                    devices[dev_id] = {
+                        CONF_DEVICE_NAME: dev.get("name", dev_id),
+                        CONF_HOST: user_input[CONF_HOST],
+                        CONF_LOCAL_KEY: local_key,
+                        CONF_PROTOCOL: user_input.get(
+                            CONF_PROTOCOL, DEFAULT_PROTOCOL
+                        ),
+                        CONF_CATEGORY: dev.get("category"),
+                        CONF_PRODUCT_NAME: dev.get("product_name"),
+                        CONF_MODEL: dev.get("model"),
+                        CONF_SOCKET_DPS: _default_sockets(dev.get("category")),
+                        CONF_METERS: default_meters(DEFAULT_DP_MAP),
+                    }
+                    return self._save(data={**self._data, CONF_DEVICES: devices})
+
+        return self.async_show_form(
+            step_id="add_device_local",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_HOST): str,
+                    vol.Optional(
+                        CONF_PROTOCOL, default=DEFAULT_PROTOCOL
+                    ): vol.In(SUPPORTED_PROTOCOLS),
+                }
+            ),
+            errors=errors,
+            description_placeholders={
+                "name": dev.get("name", dev_id or ""),
+                "category": dev.get("category", "?"),
+            },
+        )
+
+    # -- edit device ---------------------------------------------------------
+    async def async_step_edit_device(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Pick a configured device to edit."""
+        devices = self._devices
+        if not devices:
+            return self.async_show_form(
+                step_id="edit_device",
+                data_schema=vol.Schema({}),
+                errors={"base": "no_devices_configured"},
+            )
+        choices = {
+            dev_id: conf.get(CONF_DEVICE_NAME, dev_id)
+            for dev_id, conf in devices.items()
+        }
+        if user_input is not None:
+            self._edit_id = user_input[CONF_DEVICE_ID]
+            return await self.async_step_edit_device_conf()
+        return self.async_show_form(
+            step_id="edit_device",
+            data_schema=vol.Schema(
+                {vol.Required(CONF_DEVICE_ID): vol.In(choices)}
+            ),
+        )
+
+    async def async_step_edit_device_conf(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Change LAN IP, protocol and the socket DPs of a device."""
+        dev_id = self._edit_id
+        conf = self._devices.get(dev_id or "", {})
+
+        if user_input is not None:
+            devices = self._devices
+            devices[dev_id] = {
+                **conf,
+                CONF_HOST: user_input[CONF_HOST],
+                CONF_PROTOCOL: user_input.get(CONF_PROTOCOL, DEFAULT_PROTOCOL),
+                CONF_SOCKET_DPS: _parse_dps(user_input.get(CONF_SOCKET_DPS)),
+            }
+            return self._save(data={**self._data, CONF_DEVICES: devices})
+
+        schema = vol.Schema(
+            {
+                vol.Required(
+                    CONF_HOST, default=conf.get(CONF_HOST, "")
+                ): str,
+                vol.Optional(
+                    CONF_PROTOCOL,
+                    default=conf.get(CONF_PROTOCOL, DEFAULT_PROTOCOL),
+                ): vol.In(SUPPORTED_PROTOCOLS),
+                # The socket DPs are rendered as a comma/space-separated string
+                # (a list field is not usable in a text schema); parsed back.
+                vol.Optional(
+                    CONF_SOCKET_DPS,
+                    default=", ".join(
+                        str(d) for d in conf.get(CONF_SOCKET_DPS, DEFAULT_SOCKET_DPS)
+                    ),
                 ): str,
             }
         )
         return self.async_show_form(
-            step_id="init",
+            step_id="edit_device_conf",
             data_schema=schema,
+            description_placeholders={
+                "name": conf.get(CONF_DEVICE_NAME, dev_id or "")
+            },
         )
