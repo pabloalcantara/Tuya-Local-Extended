@@ -246,12 +246,15 @@ class TuyaLocalEntity(CoordinatorEntity[TuyaLocalCoordinator]):
     def device_info(self) -> DeviceInfo:
         device = self.device
         name = device.name if device else self._device_id
+        # A cloud device has no LAN host, and Home Assistant rejects an empty
+        # configuration_url ('http://') — only set it when there is a host.
+        url = f"http://{device.host}" if device and device.host else None
         return DeviceInfo(
             identifiers={(DOMAIN, self._device_id)},
             name=name,
             manufacturer=MANUFACTURER,
             model=device.model if device and device.model else "Tuya LAN device",
-            configuration_url=f"http://{device.host}" if device else None,
+            configuration_url=url,
         )
 
     def dp(self, dp_id: str | None, default=None):
