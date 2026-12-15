@@ -1,4 +1,4 @@
-"""Tuya Local Extended — local control of Tuya devices over LAN protocol 3.5+."""
+"""Tuya Local Extended — local control of Tuya devices over the LAN."""
 from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
@@ -12,6 +12,7 @@ PLATFORMS: list[Platform] = [
     Platform.SWITCH,
     Platform.SENSOR,
     Platform.SELECT,
+    Platform.NUMBER,
 ]
 
 

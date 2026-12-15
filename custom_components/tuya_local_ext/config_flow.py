@@ -41,12 +41,14 @@ from .const import (
     CONF_DEVICE_NAME,
     CONF_DEVICE_ID,
     CONF_DEVICES,
+    CONF_DP_SPEC,
     CONF_HOST,
     CONF_LOCAL_KEY,
     CONF_MODEL,
     CONF_POLL_INTERVAL,
     CONF_PRODUCT_NAME,
     CONF_PROTOCOL,
+    CONF_REFRESH_SPEC,
     CONF_REGION,
     CONF_SELECTED,
     CONF_SOCKET_DPS,
@@ -212,6 +214,7 @@ class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
                         if choice is None:
                             errors["base"] = "cannot_detect_protocol"
                             break
+                    spec = await self._fetch_spec(api, dev_id)
                     devices[dev_id] = {
                         CONF_DEVICE_NAME: dev.get("name", dev_id),
                         CONF_HOST: host,
@@ -220,6 +223,7 @@ class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
                         CONF_CATEGORY: dev.get("category"),
                         CONF_PRODUCT_NAME: dev.get("product_name"),
                         CONF_MODEL: dev.get("model"),
+                        CONF_DP_SPEC: spec or [],
                         CONF_SOCKET_DPS: _default_sockets(dev.get("category")),
                         # Energy meters are derived locally; seed one aggregate
                         # meter from the default power DP (editable in options).
@@ -486,6 +490,7 @@ class TuyaLocalOptionsFlow(OptionsFlow):
                     errors["base"] = "no_local_key"
                 else:
                     host = user_input[CONF_HOST]
+                    spec = await self._fetch_spec(api, dev_id)
                     choice = user_input.get(CONF_PROTOCOL, AUTO_PROTOCOL)
                     if choice == AUTO_PROTOCOL:
                         detected, _dps = await self.hass.async_add_executor_job(
@@ -494,9 +499,13 @@ class TuyaLocalOptionsFlow(OptionsFlow):
                         if detected is None:
                             errors["base"] = "cannot_detect_protocol"
                         else:
-                            return self._store_new_device(dev_id, dev, host, local_key, detected)
+                            return self._store_new_device(
+                                dev_id, dev, host, local_key, detected, spec
+                            )
                     else:
-                        return self._store_new_device(dev_id, dev, host, local_key, choice)
+                        return self._store_new_device(
+                            dev_id, dev, host, local_key, choice, spec
+                        )
 
         return self.async_show_form(
             step_id="add_device_local",
@@ -515,9 +524,17 @@ class TuyaLocalOptionsFlow(OptionsFlow):
             },
         )
 
+    async def _fetch_spec(self, api: TuyaCloudApi, dev_id: str) -> list[dict]:
+        """Fetch the device's cloud thing-model spec (best effort; [] on error)."""
+        try:
+            return await api.async_get_model(dev_id)
+        except TuyaCloudError as err:
+            _LOGGER.debug("model fetch failed for %s: %s", dev_id, err)
+            return []
+
     def _store_new_device(
         self, dev_id: str, dev: dict[str, Any], host: str, local_key: str,
-        protocol: str,
+        protocol: str, spec: list[dict] | None = None,
     ) -> FlowResult:
         """Append a newly configured device to the entry and persist it."""
         devices = self._devices
@@ -529,6 +546,9 @@ class TuyaLocalOptionsFlow(OptionsFlow):
             CONF_CATEGORY: dev.get("category"),
             CONF_PRODUCT_NAME: dev.get("product_name"),
             CONF_MODEL: dev.get("model"),
+            # The cloud spec drives which entities are built (temperature,
+            # humidity, power, relays, enums...). Empty -> legacy defaults.
+            CONF_DP_SPEC: spec or [],
             CONF_SOCKET_DPS: _default_sockets(dev.get("category")),
             CONF_METERS: default_meters(DEFAULT_DP_MAP),
         }
@@ -567,7 +587,9 @@ class TuyaLocalOptionsFlow(OptionsFlow):
 
         The protocol can be set to 'auto' to RE-PROBE the device (useful when a
         device was configured with the wrong version and its entities are all
-        unavailable).
+        unavailable). 'refresh_spec' re-fetches the cloud thing-model so the
+        entity set is rebuilt from the device's real DPs (fixes a device added
+        before spec detection, e.g. a temperature sensor built as a power strip).
         """
         dev_id = self._edit_id
         conf = self._devices.get(dev_id or "", {})
@@ -589,13 +611,24 @@ class TuyaLocalOptionsFlow(OptionsFlow):
                         },
                     )
                 protocol = detected
-            devices = self._devices
-            devices[dev_id] = {
+            new_conf = {
                 **conf,
                 CONF_HOST: host,
                 CONF_PROTOCOL: protocol,
                 CONF_SOCKET_DPS: _parse_dps(user_input.get(CONF_SOCKET_DPS)),
             }
+            if user_input.get(CONF_REFRESH_SPEC):
+                api = self._cloud_api()
+                try:
+                    await api.async_get_token()
+                    spec = await self._fetch_spec(api, dev_id)
+                except TuyaCloudError as err:
+                    _LOGGER.debug("spec refresh failed: %s", err)
+                    spec = []
+                if spec:
+                    new_conf[CONF_DP_SPEC] = spec
+            devices = self._devices
+            devices[dev_id] = new_conf
             return self._save(data={**self._data, CONF_DEVICES: devices})
 
         return self.async_show_form(
@@ -624,5 +657,6 @@ class TuyaLocalOptionsFlow(OptionsFlow):
                         str(d) for d in conf.get(CONF_SOCKET_DPS, DEFAULT_SOCKET_DPS)
                     ),
                 ): str,
+                vol.Optional(CONF_REFRESH_SPEC, default=True): bool,
             }
         )

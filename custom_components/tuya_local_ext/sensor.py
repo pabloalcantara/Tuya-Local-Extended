@@ -1,11 +1,16 @@
 """Sensor platform: instantaneous metrics + locally integrated energy meters.
 
+Sensors are built from the device's cloud thing-model spec (`dp_spec`): a
+temperature/humidity clock yields a temperature and a humidity sensor, a power
+plug yields voltage/current/power. Devices configured before the spec existed
+fall back to the legacy power-strip DP map, so their behaviour is unchanged.
+
 Tuya LAN devices expose instantaneous power (W) but no usable energy
 accumulator — the "today" number in the Tuya app is computed in the cloud. So
-energy is DERIVED here by time-integrating each configured power DP (a
-trapezoidal Riemann sum), yielding a `total_increasing` kWh sensor per meter.
-A device may expose several power meters (one per socket plus an aggregate);
-each configured meter becomes its own accumulator.
+energy is DERIVED here by time-integrating a power DP (a trapezoidal Riemann
+sum), yielding a `total_increasing` kWh sensor per meter. A device may expose
+several power meters (one per socket plus an aggregate); each configured meter
+becomes its own accumulator.
 
 The accumulator state is restored across restarts (`RestoreEntity`) so the
 running total is not lost, and it uses the coordinator's poll timestamp for the
@@ -25,10 +30,12 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
+    PERCENTAGE,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
     UnitOfEnergy,
     UnitOfPower,
+    UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -40,14 +47,15 @@ from .const import (
     CONF_METERS,
     DOMAIN,
     KIND_CURRENT,
+    KIND_HUMIDITY,
     KIND_POWER,
+    KIND_TEMPERATURE,
     KIND_VOLTAGE,
-    SCALES,
     default_meters,
     text_to_meters,
 )
 from .coordinator import TuyaLocalCoordinator
-from .entity import TuyaLocalEntity, resolve_dp_map
+from .entity import TuyaLocalEntity, resolve_meter_power_dp, sensor_dps
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -58,6 +66,22 @@ class TuyaSensorDescription(SensorEntityDescription):
 
 
 SENSOR_TYPES: tuple[TuyaSensorDescription, ...] = (
+    TuyaSensorDescription(
+        key="temperature",
+        name="Temperature",
+        kind=KIND_TEMPERATURE,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+    ),
+    TuyaSensorDescription(
+        key="humidity",
+        name="Humidity",
+        kind=KIND_HUMIDITY,
+        device_class=SensorDeviceClass.HUMIDITY,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+    ),
     TuyaSensorDescription(
         key="power",
         name="Power",
@@ -92,35 +116,40 @@ async def async_setup_entry(
     entities: list[SensorEntity] = []
 
     for device_id, conf in (entry.data.get(CONF_DEVICES) or {}).items():
-        dp_map = resolve_dp_map(conf)
+        dp_info = sensor_dps(conf)
 
         for desc in SENSOR_TYPES:
-            if dp_map.get(desc.kind):
-                entities.append(TuyaLocalSensor(coordinator, device_id, desc, dp_map))
-
-        # One locally-integrated energy accumulator per configured meter.
-        # Options win over data; a meters value may be a list or (legacy) text.
-        meters = entry.options.get(CONF_METERS)
-        if meters is None:
-            meters = conf.get(CONF_METERS)
-        meters = _normalize_meters(meters, dp_map)
-        for index, meter in enumerate(meters):
-            if not meter.get("power_dp"):
+            info = dp_info.get(desc.kind)
+            if not info:
                 continue
-            entities.append(
-                TuyaEnergyAccumulator(coordinator, device_id, meter, index)
-            )
+            entities.append(TuyaLocalSensor(coordinator, device_id, desc, info))
+
+        # One locally-integrated energy accumulator per configured meter, but
+        # ONLY for devices that actually measure power — a temperature sensor
+        # must not get a bogus energy meter. Options win over data; a meters
+        # value may be a list or (legacy) text.
+        if KIND_POWER in dp_info:
+            meters = entry.options.get(CONF_METERS)
+            if meters is None:
+                meters = conf.get(CONF_METERS)
+            meters = _normalize_meters(meters, dp_info)
+            for index, meter in enumerate(meters):
+                if not meter.get("power_dp"):
+                    continue
+                entities.append(
+                    TuyaEnergyAccumulator(coordinator, device_id, meter, index)
+                )
 
     async_add_entities(entities)
 
 
-def _normalize_meters(meters, dp_map: dict[str, str]) -> list[dict]:
+def _normalize_meters(meters, dp_info: dict[str, dict[str, Any]]) -> list[dict]:
     """Return a list of meter dicts from list / text / None input."""
     if isinstance(meters, str):
         return text_to_meters(meters)
     if isinstance(meters, list) and meters:
         return meters
-    return default_meters(dp_map)
+    return default_meters(resolve_meter_power_dp(dp_info))
 
 
 class TuyaLocalSensor(TuyaLocalEntity, SensorEntity):
@@ -133,12 +162,12 @@ class TuyaLocalSensor(TuyaLocalEntity, SensorEntity):
         coordinator: TuyaLocalCoordinator,
         device_id: str,
         description: TuyaSensorDescription,
-        dp_map: dict[str, str],
+        info: dict[str, Any],
     ) -> None:
         super().__init__(coordinator, device_id)
         self.entity_description = description
-        self._dp = dp_map[description.kind]
-        self._scale = SCALES.get(description.kind, 1.0)
+        self._dp = info["dp"]
+        self._scale = float(info.get("scale") or 1.0)
         self._attr_name = description.name
         self._attr_unique_id = f"{DOMAIN}_{device_id}_{description.key}"
 

@@ -75,11 +75,13 @@
         "data": {
           "host": "Endereço IP",
           "protocol_version": "Versão do protocolo",
-          "socket_dps": "DPs das tomadas"
+          "socket_dps": "DPs das tomadas",
+          "refresh_spec": "Redetectar entidades pela nuvem"
         },
         "data_description": {
           "socket_dps": "Ids de DP expostos como switches, separados por vírgula (ex.: 1, 2, 3, 4, 5).",
-          "protocol_version": "'auto' sonda o dispositivo de novo e grava a versão que responder."
+          "protocol_version": "'auto' sonda o dispositivo de novo e grava a versão que responder.",
+          "refresh_spec": "Relê a lista de propriedades do dispositivo na nuvem e remonta as entidades (corrige um device adicionado antes da v0.4.0, ex.: um sensor de temperatura que foi criado como régua de energia)."
         }
       },
       "settings": {

@@ -147,3 +147,45 @@ class TuyaCloudApi:
         """Return the device's local_key (empty string if absent)."""
         detail = await self.async_get_device(device_id)
         return detail.get("local_key", "")
+
+    async def async_get_model(self, device_id: str) -> list[dict[str, Any]]:
+        """Return the device's property spec, one dict per DP.
+
+        The cloud "thing model" endpoint gives, for every property, the
+        **`abilityId`** (which IS the local DP id) plus its `code`, access mode
+        and `typeSpec` (type / unit / scale / range). That is the authoritative
+        source for building the right entities — unlike guessing from the
+        product category. Returns [] if the endpoint is unavailable.
+
+        Each item: {dp, code, name, access, type, unit, scale, values}
+        """
+        result = await self._request("GET", f"/v2.0/cloud/thing/{device_id}/model")
+        raw = result.get("model") if isinstance(result, dict) else None
+        if not raw:
+            return []
+        try:
+            model = json.loads(raw)
+        except (TypeError, ValueError):
+            return []
+
+        props: list[dict[str, Any]] = []
+        for service in model.get("services", []) or []:
+            for prop in service.get("properties", []) or []:
+                ability = prop.get("abilityId")
+                if ability is None:
+                    continue
+                type_spec = prop.get("typeSpec") or {}
+                values = type_spec.get("range") or type_spec.get("values")
+                props.append(
+                    {
+                        "dp": str(ability),
+                        "code": prop.get("code"),
+                        "name": prop.get("name"),
+                        "access": prop.get("accessMode"),  # ro / rw / wr
+                        "type": type_spec.get("type"),     # value/bool/enum/raw
+                        "unit": type_spec.get("unit"),
+                        "scale": type_spec.get("scale"),
+                        "values": values,
+                    }
+                )
+        return props

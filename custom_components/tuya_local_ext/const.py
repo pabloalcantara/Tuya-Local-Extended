@@ -17,7 +17,7 @@ from typing import Final
 
 DOMAIN: Final = "tuya_local_ext"
 NAME: Final = "Tuya Local Extended"
-VERSION: Final = "0.3.1"
+VERSION: Final = "0.4.0"
 
 MANUFACTURER: Final = "Tuya"
 
@@ -53,6 +53,7 @@ CONF_MODEL: Final = "model"
 # {kind: dp_id}; kind is one of the keys in DP_KINDS.
 CONF_DP_MAP: Final = "dp_map"
 CONF_SOCKET_DPS: Final = "socket_dps"   # list of DP ids exposed as switches
+CONF_REFRESH_SPEC: Final = "refresh_spec"  # edit flow: re-fetch the cloud spec
 
 # --- Protocol ----------------------------------------------------------------
 SUPPORTED_PROTOCOLS: Final = ["3.3", "3.4", "3.5"]
@@ -80,6 +81,154 @@ KIND_CURRENT: Final = "current"
 KIND_POWER: Final = "power"
 KIND_ENERGY: Final = "energy"
 KIND_POWER_ON_BEHAVIOR: Final = "power_on_behavior"
+KIND_TEMPERATURE: Final = "temperature"
+KIND_HUMIDITY: Final = "humidity"
+KIND_SWITCH: Final = "switch"
+KIND_SELECT: Final = "select"
+KIND_NUMBER: Final = "number"
+
+# --- Cloud thing-model based entity detection --------------------------------
+# The device config may carry `dp_spec`: a list of {dp, code, name, access,
+# type, unit, scale, values} taken from the cloud thing model (whose `abilityId`
+# is the local DP id). Entities are built from THIS list, so a temperature/
+# humidity sensor is not mistaken for a power strip. See cloud_api.async_get_model.
+CONF_DP_SPEC: Final = "dp_spec"
+
+# Map the Tuya cloud property `code` (or a substring) to a semantic kind.
+# Order matters: longest/most specific first when matching substrings.
+CODE_TO_KIND: Final = {
+    "temp_current": KIND_TEMPERATURE,
+    "va_temperature": KIND_TEMPERATURE,
+    "temp_indoor": KIND_TEMPERATURE,
+    "humidity_value": KIND_HUMIDITY,
+    "va_humidity": KIND_HUMIDITY,
+    "humidity_indoor": KIND_HUMIDITY,
+    "cur_voltage": KIND_VOLTAGE,
+    "va_voltage": KIND_VOLTAGE,
+    "cur_current": KIND_CURRENT,
+    "va_current": KIND_CURRENT,
+    "cur_power": KIND_POWER,
+    "va_power": KIND_POWER,
+    "add_ele": KIND_ENERGY,
+    "forward_energy_total": KIND_ENERGY,
+}
+
+# Units that unambiguously identify a kind when the code is not recognised.
+UNIT_TO_KIND: Final = {
+    "\u2103": KIND_TEMPERATURE,  # ℃
+    "\u00b0c": KIND_TEMPERATURE,
+    "v": KIND_VOLTAGE,
+    "a": KIND_CURRENT,
+    "ma": KIND_CURRENT,
+    "w": KIND_POWER,
+    "kwh": KIND_ENERGY,
+}
+
+# Scale applied to a raw DP value -> SI unit, per kind, when the cloud does not
+# give a `scale`. The cloud `typeSpec.scale` WINS when present (a value of 248
+# with scale 1 is 24.8 ℃; the old fixed /10 for power was strip-specific).
+FALLBACK_SCALE: Final = {
+    KIND_CURRENT: 1000.0,   # mA -> A
+    KIND_POWER: 10.0,       # 0.1 W -> W
+    KIND_VOLTAGE: 10.0,     # 0.1 V -> V
+    KIND_ENERGY: 100.0,     # 0.01 kWh -> kWh
+}
+
+
+def scale_for(kind: str, dp_scale: int | None) -> float:
+    """Return the divisor for a DP value of `kind`.
+
+    The Tuya cloud `typeSpec.scale` is NOT reliable across products for the
+    electrical kinds: the same product family reports `cur_current` 505 (mA) and
+    `cur_voltage` 1286 (0.1 V) while the cloud advertises scale 0 for both. So
+    for voltage/current/power/energy we use the VERIFIED per-kind default
+    (voltage /10, current /1000, power /10, energy /100). For temperature and
+    humidity the cloud scale IS trustworthy (temp scale 1 -> 248/10 = 24.8 ℃;
+    humidity scale 0 -> 76).
+    """
+    if kind in (KIND_TEMPERATURE, KIND_HUMIDITY) and dp_scale is not None:
+        try:
+            s = int(dp_scale)
+            return float(10 ** s) if s > 0 else 1.0
+        except (TypeError, ValueError):
+            pass
+    if kind in FALLBACK_SCALE:
+        return FALLBACK_SCALE[kind]
+    if dp_scale is not None:
+        try:
+            s = int(dp_scale)
+            return float(10 ** s) if s > 0 else 1.0
+        except (TypeError, ValueError):
+            pass
+    return 1.0
+
+
+def code_to_kind(code: str | None, unit: str | None = None) -> str | None:
+    """Best-effort mapping of a cloud property code (+ unit) to a kind.
+
+    Setpoint / calibration / alarm codes are NOT sensor readings even when they
+    share a unit with one: `maxtemp_set`, `minitemp_set`, `temp_calibration`,
+    `maxhum_set`, `hum_calibration`, `temp_alarm`. They must not become sensors,
+    so they are rejected before the substring match.
+    """
+    if code:
+        low = code.lower()
+        if _is_setpoint(low):
+            return None
+        if code in CODE_TO_KIND:
+            return CODE_TO_KIND[code]
+        for key, kind in CODE_TO_KIND.items():
+            if key in low:
+                return kind
+    if unit:
+        kind = UNIT_TO_KIND.get(unit.strip().lower())
+        if kind:
+            return kind
+    return None
+
+
+# Suffixes that mark a writable setpoint/threshold/calibration rather than a
+# live reading (they still report a value, but it is a target, not a measure).
+_SETPOINT_SUFFIXES: Final = (
+    "_set", "_calibration", "_alarm", "_setting", "_threshold", "_max", "_min",
+)
+
+
+def _is_setpoint(code_lower: str) -> bool:
+    return code_lower.endswith(_SETPOINT_SUFFIXES)
+
+
+# Friendly labels for known Tuya codes (the cloud `name` is localized, so we do
+# not use it). Anything not listed is title-cased from the code.
+CODE_LABELS: Final = {
+    "switch_1": "Switch",
+    "switch_2": "Switch 2",
+    "switch_3": "Switch 3",
+    "switch_4": "Switch 4",
+    "switch_5": "Switch 5",
+    "switch_usb1": "USB",
+    "snooze": "Snooze",
+    "snooze_time": "Snooze time",
+    "volume": "Volume",
+    "chime_settings": "Chime",
+    "temp_unit_convert": "Temperature unit",
+    "screen_bright_value": "Screen brightness",
+    "maxtemp_set": "Max temperature",
+    "minitemp_set": "Min temperature",
+    "maxhum_set": "Max humidity",
+    "minihum_set": "Min humidity",
+    "temp_calibration": "Temperature calibration",
+    "hum_calibration": "Humidity calibration",
+    "child_lock": "Child lock",
+    "temp_current": "Temperature",
+    "humidity_value": "Humidity",
+    "cur_voltage": "Voltage",
+    "cur_current": "Current",
+    "cur_power": "Power",
+    "countdown_1": "Countdown",
+}
+
+
 
 # Scale factors (raw DP value -> SI unit) per kind.
 SCALES: Final = {
