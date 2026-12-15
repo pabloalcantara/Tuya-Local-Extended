@@ -12,6 +12,7 @@ a `{"dps": {...}}` map and `set_value(dp, value)` flips the relay.
 from __future__ import annotations
 
 import logging
+import threading
 from typing import Any
 
 import tinytuya
@@ -52,6 +53,11 @@ class TuyaLocalDevice:
         self.host = host
         self.local_key = local_key
         self.protocol = protocol
+        # Serialize all socket access. The coordinator polls on a timer while a
+        # UI command may run at the same time; both share this object, and a
+        # reconnect during an in-flight read corrupts one of them — that race is
+        # how the UI could show a state the hardware never had.
+        self._lock = threading.RLock()
         self._device = tinytuya.Device(
             device_id,
             host,
@@ -74,24 +80,25 @@ class TuyaLocalDevice:
         entities stay `unavailable` until the next interval.
         """
         last_err: str | None = None
-        for attempt in range(2):
-            try:
-                result = self._device.status()
-            except Exception as err:  # noqa: BLE001
-                last_err = f"{type(err).__name__}: {err}"
-                result = None
-            if isinstance(result, dict) and "dps" in result:
-                return result["dps"]
-            if isinstance(result, dict):
-                last_err = str(result.get("Error") or result.get("Err") or result)
-            else:
-                last_err = str(result)
-            # Reconnect and retry once.
-            self._reconnect()
+        with self._lock:
+            for attempt in range(2):
+                try:
+                    result = self._device.status()
+                except Exception as err:  # noqa: BLE001
+                    last_err = f"{type(err).__name__}: {err}"
+                    result = None
+                if isinstance(result, dict) and "dps" in result:
+                    return result["dps"]
+                if isinstance(result, dict):
+                    last_err = str(result.get("Error") or result.get("Err") or result)
+                else:
+                    last_err = str(result)
+                # Reconnect and retry once.
+                self._reconnect_locked()
         raise TuyaLocalError(f"device error: {last_err}")
 
-    def _reconnect(self) -> None:
-        """Drop the current socket and open a fresh one."""
+    def _reconnect_locked(self) -> None:
+        """Reconnect; caller must hold self._lock."""
         try:
             self._device.close()
         except Exception:  # noqa: BLE001
@@ -119,28 +126,30 @@ class TuyaLocalDevice:
         up showing a state the hardware never entered. So after writing we
         re-read on a FRESH socket and only report success if the device agrees.
         """
-        try:
-            result = self._device.set_value(dp, value)
-        except Exception as err:  # noqa: BLE001
-            raise TuyaLocalError(f"set_value failed: {err}") from err
-        if isinstance(result, dict) and result.get("Error"):
-            raise TuyaLocalError(f"set_value rejected: {result['Error']}")
+        with self._lock:
+            try:
+                result = self._device.set_value(dp, value)
+            except Exception as err:  # noqa: BLE001
+                raise TuyaLocalError(f"set_value failed: {err}") from err
+            if isinstance(result, dict) and result.get("Error"):
+                raise TuyaLocalError(f"set_value rejected: {result['Error']}")
 
-        # Confirm against a fresh connection (never trust the write echo).
-        self._reconnect()
-        actual = self.status().get(str(dp))
-        if not _dp_matches(actual, value):
-            raise TuyaLocalError(
-                f"device did not apply dp {dp}={value!r} (reported {actual!r})"
-            )
-        return True
+            # Confirm against a fresh connection (never trust the write echo).
+            self._reconnect_locked()
+            actual = self.status().get(str(dp))
+            if not _dp_matches(actual, value):
+                raise TuyaLocalError(
+                    f"device did not apply dp {dp}={value!r} (reported {actual!r})"
+                )
+            return True
 
     def close(self) -> None:
         """Close the socket (called on unload)."""
-        try:
-            self._device.close()
-        except Exception:  # noqa: BLE001
-            pass
+        with self._lock:
+            try:
+                self._device.close()
+            except Exception:  # noqa: BLE001
+                pass
 
     def debug_status(self) -> str:
         """Return the raw, unparsed result of a status() call (diagnostics)."""
