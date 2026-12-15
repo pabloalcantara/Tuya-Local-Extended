@@ -17,7 +17,7 @@ from typing import Final
 
 DOMAIN: Final = "tuya_local_ext"
 NAME: Final = "Tuya Local Extended"
-VERSION: Final = "0.6.0"
+VERSION: Final = "0.7.0"
 
 MANUFACTURER: Final = "Tuya"
 
@@ -94,6 +94,7 @@ KIND_HUMIDITY: Final = "humidity"
 KIND_SWITCH: Final = "switch"
 KIND_SELECT: Final = "select"
 KIND_NUMBER: Final = "number"
+KIND_GAS_VALUE: Final = "gas_value"
 
 # --- Cloud thing-model based entity detection --------------------------------
 # The device config may carry `dp_spec`: a list of {dp, code, name, access,
@@ -132,6 +133,15 @@ CODE_TO_KIND: Final = {
     "unlock_temporary": "unlock_count",
     "unlock_dynamic": "unlock_count",
     "hijack": "hijack",
+    # Gas / CO detector
+    "gas_sensor_state": "gas_state",
+    "co_state": "co_state",
+    "gas_sensor_value": "gas_value",
+    "co_value": KIND_TEMPERATURE,   # despite the name, unit is ℃ — the ambient temp
+    "checking_result": "self_check",
+    "preheat": "preheat",
+    "fault": "fault",
+    "lifecycle": "lifecycle",
 }
 
 # Units that unambiguously identify a kind when the code is not recognised.
@@ -243,6 +253,22 @@ VALUE_LABELS: Final = {
         "power_off": "Power off",
         "shock": "Shock",
     },
+    # Gas/CO detectors: some firmwares report numeric codes ('0'/'1'/'2')
+    # instead of the enum strings, so both spellings are accepted.
+    "gas_sensor_state": {
+        "normal": "Normal", "0": "Normal", "2": "Normal",
+        "alarm": "Gas alarm", "1": "Gas alarm",
+    },
+    "co_state": {
+        "normal": "Normal", "0": "Normal",
+        "alarm": "CO alarm", "1": "CO alarm",
+    },
+    "checking_result": {
+        "checking": "Checking",
+        "check_success": "OK",
+        "check_failure": "Failed",
+        "others": "Other",
+    },
 }
 
 
@@ -280,6 +306,19 @@ CODE_LABELS: Final = {
     "unlock_card": "Unlock (card)",
     "unlock_temporary": "Unlock (temporary)",
     "unlock_dynamic": "Unlock (dynamic)",
+    "gas_sensor_state": "Gas",
+    "gas_sensor_value": "Gas level",
+    "co_state": "CO",
+    "co_value": "Temperature",
+    "checking_result": "Self-test",
+    "preheat": "Preheating",
+    "fault": "Fault",
+    "lifecycle": "Lifetime",
+    "alarm_time": "Alarm duration",
+    "muffling": "Mute",
+    "self_checking": "Self-test",
+    "temperature_max": "Temperature threshold",
+    "language": "Language",
     "temp_current": "Temperature",
     "humidity_value": "Humidity",
     "cur_voltage": "Voltage",

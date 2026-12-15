@@ -22,7 +22,7 @@ from .const import (
 from .coordinator import TuyaDeviceState, TuyaLocalCoordinator
 
 # Read-only kinds that become sensors (as opposed to writable controls).
-SENSOR_KINDS = ("temperature", "humidity", "voltage", "current", "power")
+SENSOR_KINDS = ("temperature", "humidity", "voltage", "current", "power", "gas_value")
 
 
 def device_conf(coordinator: TuyaLocalCoordinator, device_id: str) -> dict[str, Any]:
@@ -181,6 +181,7 @@ def control_numbers(conf: dict[str, Any]) -> list[dict[str, Any]]:
 # surfaced as-is (e.g. battery_state 'medium', alarm_lock 'wrong_finger').
 STATE_KINDS: Final = (
     "battery", "alarm", "doorbell", "unlock_request", "unlock_count", "hijack",
+    "gas_state", "co_state", "self_check", "preheat", "fault", "lifecycle",
 )
 
 

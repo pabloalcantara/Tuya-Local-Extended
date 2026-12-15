@@ -47,6 +47,7 @@ from .const import (
     CONF_METERS,
     DOMAIN,
     KIND_CURRENT,
+    KIND_GAS_VALUE,
     KIND_HUMIDITY,
     KIND_POWER,
     KIND_TEMPERATURE,
@@ -111,6 +112,14 @@ SENSOR_TYPES: tuple[TuyaSensorDescription, ...] = (
         device_class=SensorDeviceClass.CURRENT,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+    ),
+    TuyaSensorDescription(
+        key="gas_value",
+        name="Gas level",
+        kind=KIND_GAS_VALUE,
+        icon="mdi:gas-cylinder",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement="%LEL",
     ),
 )
 
@@ -194,11 +203,12 @@ class TuyaLocalSensor(TuyaLocalEntity, SensorEntity):
 
 
 class TuyaStateSensor(TuyaLocalEntity, SensorEntity):
-    """A read-only DP surfaced as a state sensor (battery, alarm, counter).
+    """A read-only DP surfaced as a state sensor (battery, alarm, gas, CO).
 
     No unit/scale: the raw value is shown as-is. Known enums (battery state,
-    lock alarms) get a readable label; a `battery` kind also gets the HA
-    battery device class so it renders in the battery overview.
+    lock alarms, gas/CO state) are mapped to readable labels — some firmwares
+    report numeric codes ('2') where the spec says 'normal', so both spellings
+    are accepted. The raw value stays available in the `raw` attribute.
     """
 
     _attr_should_poll = False
@@ -212,31 +222,34 @@ class TuyaStateSensor(TuyaLocalEntity, SensorEntity):
         super().__init__(coordinator, device_id)
         self._dp = item["dp"]
         self._kind = item["kind"]
-        self._map = VALUE_LABELS.get(item.get("code") or "", {})
+        self._code = item.get("code") or ""
+        self._map = VALUE_LABELS.get(self._code, {})
         self._attr_name = item["name"]
         self._attr_unique_id = f"{DOMAIN}_{device_id}_st{self._dp}"
-        self._attr_extra_state_attributes = {"tuya_code": item.get("code")}
+        self._attr_extra_state_attributes = {"tuya_code": self._code}
+        # Battery renders in the HA battery overview as an enum of its states.
         if self._kind == "battery":
             self._attr_device_class = SensorDeviceClass.ENUM
-            self._attr_options = list(self._map.keys()) or ["high", "medium", "low"]
+            labels = sorted(set(self._map.values()))
+            self._attr_options = labels or ["High", "Medium", "Low"]
 
     @property
     def native_value(self):
         raw = self.dp(self._dp)
         if raw is None:
             return None
-        key = str(raw).lower()
         if self._map:
-            return key if key in self._map else None
+            # Prefer the human label (the state is what a user reads); unknown
+            # values fall back to the raw value so nothing is silently hidden.
+            return self._map.get(str(raw).lower(), raw)
         return raw
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         raw = self.dp(self._dp)
         attrs = dict(self._attr_extra_state_attributes)
-        label = self._map.get(str(raw).lower()) if raw is not None else None
-        if label:
-            attrs["label"] = label
+        if raw is not None:
+            attrs["raw"] = raw
         return attrs
 
 
