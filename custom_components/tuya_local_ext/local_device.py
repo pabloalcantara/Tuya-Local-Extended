@@ -57,15 +57,48 @@ class TuyaLocalDevice:
 
     # -- reads ---------------------------------------------------------------
     def status(self) -> dict[str, Any]:
-        """Return the raw `dps` map, or raise TuyaLocalError."""
+        """Return the raw `dps` map, or raise TuyaLocalError.
+
+        A persistent socket can go stale (the device or an intermediary drops
+        an idle connection). On the first failure we reconnect once before
+        giving up — without this, the first poll after a (re)load fails and the
+        entities stay `unavailable` until the next interval.
+        """
+        last_err: str | None = None
+        for attempt in range(2):
+            try:
+                result = self._device.status()
+            except Exception as err:  # noqa: BLE001
+                last_err = f"{type(err).__name__}: {err}"
+                result = None
+            if isinstance(result, dict) and "dps" in result:
+                return result["dps"]
+            if isinstance(result, dict):
+                last_err = str(result.get("Error") or result.get("Err") or result)
+            else:
+                last_err = str(result)
+            # Reconnect and retry once.
+            self._reconnect()
+        raise TuyaLocalError(f"device error: {last_err}")
+
+    def _reconnect(self) -> None:
+        """Drop the current socket and open a fresh one."""
         try:
-            result = self._device.status()
-        except Exception as err:  # noqa: BLE001
-            raise TuyaLocalError(f"status failed: {err}") from err
-        if not isinstance(result, dict) or "dps" not in result:
-            err = result.get("Error") if isinstance(result, dict) else result
-            raise TuyaLocalError(f"device error: {err}")
-        return result["dps"]
+            self._device.close()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self._device = tinytuya.Device(
+                self.device_id,
+                self.host,
+                self.local_key,
+                version=float(self.protocol),
+                port=LAN_PORT,
+            )
+            self._device.set_socketTimeout(SOCKET_TIMEOUT)
+            self._device.set_socketPersistent(True)
+        except Exception:  # noqa: BLE001
+            pass
 
     # -- writes --------------------------------------------------------------
     def set_value(self, dp: str | int, value: Any) -> None:
@@ -83,3 +116,11 @@ class TuyaLocalDevice:
             self._device.close()
         except Exception:  # noqa: BLE001
             pass
+
+    def debug_status(self) -> str:
+        """Return the raw, unparsed result of a status() call (diagnostics)."""
+        try:
+            result = self._device.status()
+            return repr(result)[:500]
+        except Exception as err:  # noqa: BLE001
+            return f"EXC {type(err).__name__}: {err}"

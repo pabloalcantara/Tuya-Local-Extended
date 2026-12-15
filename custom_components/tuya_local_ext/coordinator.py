@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import timedelta
 from typing import Any
@@ -87,7 +88,7 @@ class TuyaLocalCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 dps = await self.hass.async_add_executor_job(state.client.status)
             except TuyaLocalError as err:
                 state.online = False
-                _LOGGER.debug("Device %s unreachable: %s", device_id, err)
+                _LOGGER.error("Device %s (%s) unreachable: %s", device_id, state.host, err)
                 # One offline device must not fail the whole coordinator; its
                 # entities go `unavailable` via the `online` flag.
                 result[device_id] = state.dps
@@ -102,12 +103,41 @@ class TuyaLocalCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
 
     # -- command helpers -----------------------------------------------------
     async def async_set_dp(self, device_id: str, dp: str, value: Any) -> None:
-        """Write a DP then refresh so the state reflects it immediately."""
+        """Write a DP, then poll until the device reports the new value.
+
+        The device publishes on change, so a single immediate refresh can read
+        the pre-change value (or a transient `unknown`) and leave the UI stale.
+        Poll a few times with a short delay until the DP matches, then update.
+        """
         state = self.devices[device_id]
         await self.hass.async_add_executor_job(state.client.set_value, dp, value)
+
+        expected = value
+        for _ in range(6):
+            await asyncio.sleep(1.0)
+            try:
+                dps = await self.hass.async_add_executor_job(state.client.status)
+            except TuyaLocalError:
+                continue
+            state.dps = dps
+            state.online = True
+            self.async_set_updated_data(
+                {dev_id: st.dps for dev_id, st in self.devices.items()}
+            )
+            if _dp_matches(dps.get(str(dp)), expected):
+                return
         await self.async_request_refresh()
 
     async def async_shutdown(self) -> None:
         """Close every device socket."""
         for state in self.devices.values():
             await self.hass.async_add_executor_job(state.close)
+
+
+def _dp_matches(current: Any, expected: Any) -> bool:
+    """Return True if a DP value already reflects the requested write."""
+    if expected is True:
+        return bool(current) is True
+    if expected is False:
+        return current is False or current == 0
+    return str(current) == str(expected)

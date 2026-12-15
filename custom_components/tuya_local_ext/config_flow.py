@@ -22,6 +22,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, OptionsFlow
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .cloud_api import TuyaAuthError, TuyaCloudApi, TuyaCloudError
@@ -99,8 +100,11 @@ class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
                 _LOGGER.debug("Cloud error: %s", err)
                 errors["base"] = "cross_region" if err.code == 2007 else "cannot_connect"
             else:
-                await self.async_set_unique_id(user_input[CONF_USER_ID])
-                self._abort_if_unique_id_configured()
+                # NOTE: set_unique_id is deliberately deferred to the LAST step
+                # (async_step_local) — calling it here means a later failure
+                # leaves the unique_id reserved, and every retry then aborts
+                # with `already_in_progress` (shown in the UI as a generic
+                # "Unknown error occurred").
                 self._region = user_input[CONF_REGION]
                 self._client_id = user_input[CONF_CLIENT_ID]
                 self._client_secret = user_input[CONF_CLIENT_SECRET]
@@ -134,8 +138,15 @@ class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._selected = selected
                 return await self.async_step_local()
 
+        # cv.multi_select wants {value: label}; the default must be a dict of
+        # {value: True} for the pre-selected entries (a plain list raises
+        # "not a valid option").
         schema = vol.Schema(
-            {vol.Required(CONF_SELECTED, default=list(choices)): vol.All(list, [vol.In(choices)])}
+            {
+                vol.Required(
+                    CONF_SELECTED, default={key: True for key in choices}
+                ): cv.multi_select(choices)
+            }
         )
         return self.async_show_form(
             step_id="devices", data_schema=schema, errors=errors
@@ -194,6 +205,12 @@ class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "cannot_connect"
             else:
                 if not errors:
+                    # Reserve the unique_id only now, when we are about to
+                    # create the entry — never before, or a later failure would
+                    # leave it locked and every retry would abort with
+                    # `already_in_progress`.
+                    await self.async_set_unique_id(self._user_id)
+                    self._abort_if_unique_id_configured()
                     return self.async_create_entry(
                         title=f"Tuya Local ({self._user_id})",
                         data={

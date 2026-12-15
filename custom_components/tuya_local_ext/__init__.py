@@ -18,7 +18,12 @@ PLATFORMS: list[Platform] = [
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Tuya Local Extended from a config entry."""
     coordinator = TuyaLocalCoordinator(hass, entry)
-    await coordinator.async_config_entry_first_refresh()
+    # Do NOT use async_config_entry_first_refresh(): the very first status()
+    # right after setup can fail while the socket settles, and that helper
+    # raises ConfigEntryNotReady, aborting the whole setup. A plain refresh
+    # tolerates a first failure — entities simply start `unavailable` and pick
+    # up the real state on the next poll (verified: ~30s later).
+    await coordinator.async_refresh()
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
