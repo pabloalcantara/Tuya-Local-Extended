@@ -1,0 +1,18 @@
+{
+  "domain": "tuya_local_ext",
+  "name": "Tuya Local Extended",
+  "after_dependencies": [],
+  "codeowners": [
+    "@pabloalcantara"
+  ],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/pabloalcantara/Tuya-Local-Extended",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/pabloalcantara/Tuya-Local-Extended/issues",
+  "requirements": [
+    "tinytuya>=1.15"
+  ],
+  "version": "0.1.0"
+}

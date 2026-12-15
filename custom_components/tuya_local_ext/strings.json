@@ -1,0 +1,51 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Tuya Cloud account",
+        "description": "Enter your Tuya IoT Platform credentials. The cloud is used only to list your devices and fetch their local keys.",
+        "data": {
+          "region": "Data center region",
+          "client_id": "Access ID / Client ID",
+          "client_secret": "Access Secret / Client Secret",
+          "user_id": "User ID (UID)"
+        }
+      },
+      "devices": {
+        "title": "Select devices",
+        "description": "Choose which devices from your account to control locally.",
+        "data": {
+          "selected_devices": "Devices"
+        }
+      },
+      "local": {
+        "title": "Local connection",
+        "description": "Enter the LAN IP of each selected device ({count} device(s)). The local key is fetched automatically from the cloud.",
+        "data": {
+          "host": "IP address"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Invalid credentials (the cloud rejected the signature).",
+      "cross_region": "This IP is not allowed for the selected region. Check the data center region.",
+      "cannot_connect": "Could not reach the Tuya cloud.",
+      "no_devices_selected": "Select at least one device.",
+      "no_local_key": "The cloud did not return a local key for one of the devices.",
+      "no_devices_found": "No devices were found in this account."
+    },
+    "abort": {
+      "already_configured": "This account is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Tuya Local Extended options",
+        "data": {
+          "poll_interval": "Poll interval (seconds)"
+        }
+      }
+    }
+  }
+}

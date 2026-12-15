@@ -1,0 +1,51 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Conta Tuya Cloud",
+        "description": "Informe as credenciais da Tuya IoT Platform. A nuvem é usada apenas para listar seus dispositivos e obter as chaves locais.",
+        "data": {
+          "region": "Região do data center",
+          "client_id": "Access ID / Client ID",
+          "client_secret": "Access Secret / Client Secret",
+          "user_id": "User ID (UID)"
+        }
+      },
+      "devices": {
+        "title": "Selecionar dispositivos",
+        "description": "Escolha quais dispositivos da sua conta controlar localmente.",
+        "data": {
+          "selected_devices": "Dispositivos"
+        }
+      },
+      "local": {
+        "title": "Conexão local",
+        "description": "Informe o IP na rede local de cada dispositivo selecionado ({count} dispositivo(s)). A chave local é obtida automaticamente da nuvem.",
+        "data": {
+          "host": "Endereço IP"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Credenciais inválidas (a nuvem rejeitou a assinatura).",
+      "cross_region": "Este IP não é permitido para a região selecionada. Verifique a região do data center.",
+      "cannot_connect": "Não foi possível alcançar a nuvem Tuya.",
+      "no_devices_selected": "Selecione ao menos um dispositivo.",
+      "no_local_key": "A nuvem não retornou a chave local de um dos dispositivos.",
+      "no_devices_found": "Nenhum dispositivo encontrado nesta conta."
+    },
+    "abort": {
+      "already_configured": "Esta conta já está configurada."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opções do Tuya Local Extended",
+        "data": {
+          "poll_interval": "Intervalo de consulta (segundos)"
+        }
+      }
+    }
+  }
+}
